@@ -1,0 +1,68 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: orgauth-core
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:orgauth}
+    username: ${DB_USER:orgauth_core}
+    password: ${DB_PASSWORD:orgauth_core}
+    hikari:
+      pool-name: orgauth-core-pool
+      maximum-pool-size: 20
+      minimum-idle: 2
+      connection-timeout: 3000
+      connection-init-sql: SET TimeZone = 'UTC'
+  # DDL 单一来源 = platform/sql（评审 F1）：模块内不得自带迁移脚本，
+  # 只读 classpath:db/platform（父 POM 按显式清单打包的 V1-V8）。
+  flyway:
+    enabled: ${FLYWAY_ENABLED:true}
+    locations: ${ORGAUTH_FLYWAY_LOCATIONS:classpath:db/platform}
+    default-schema: public
+    schemas: public
+    table: flyway_schema_history
+    baseline-on-migrate: false
+    validate-on-migrate: true
+    clean-disabled: true
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+    default-property-inclusion: always
+
+mybatis:
+  mapper-locations: classpath*:mapper/**/*.xml
+  type-handlers-package: com.orgauth.common.temporal.mybatis
+  configuration:
+    default-enum-type-handler: org.apache.ibatis.type.EnumTypeHandler
+    jdbc-type-for-null: 'NULL'
+
+orgauth:
+  id:
+    worker-id: 2
+    datacenter-id: 1
+  tenant:
+    rls:
+      enabled: true
+      fail-fast: true
+  temporal:
+    # core 目前没有时态表；party / legal_entity 明确不做时态（冻结包 D-3）。
+    # 将来 position 若落在 core，需要在这里登记其不可变列。
+    tables: {}
+
+  # ADR-020：试用授权。默认关闭 = 与未引入 license 时完全一致（零 bean / 零 filter / 零 IO）。
+  license:
+    enabled: ${ORGAUTH_LICENSE_ENABLED:false}
+    file: ${ORGAUTH_LICENSE_FILE:./license.json}
+    public-key: ${ORGAUTH_LICENSE_PUBLIC_KEY:}
+    public-key-path: ${ORGAUTH_LICENSE_PUBLIC_KEY_PATH:}
+    product-id: ${ORGAUTH_LICENSE_PRODUCT_ID:ORGAUTH}
+    grace-days: ${ORGAUTH_LICENSE_GRACE_DAYS:7}
+    state-dir: ${ORGAUTH_LICENSE_STATE_DIR:${user.home}/.orgauth/license}
+    audit-tenant: ${ORGAUTH_LICENSE_AUDIT_TENANT:T-SYSTEM}
+    session-ttl-seconds: ${ORGAUTH_LICENSE_SESSION_TTL:1800}
+
+logging:
+  level:
+    com.orgauth: DEBUG
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level [%X{trace_id}] %logger{36} - %msg%n"

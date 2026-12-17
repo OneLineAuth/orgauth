@@ -1,0 +1,26 @@
+[Unit]
+Description=OrgAuth org service (orgauth-org)
+Documentation=file:///opt/orgauth/deploy/README.md
+After=network-online.target
+Wants=network-online.target
+# 若 PostgreSQL 与本服务同机，取消下一行注释以明确启动顺序（远程库不要加）
+#After=postgresql.service
+
+[Service]
+Type=simple
+User=orgauth
+Group=orgauth
+WorkingDirectory=/opt/orgauth
+EnvironmentFile=/etc/orgauth/orgauth.env
+# $JAVA_OPTS 由 systemd 按空白切分（env 文件里默认 -Xms512m -Xmx1024m -Dfile.encoding=UTF-8）
+ExecStart=/usr/bin/java $JAVA_OPTS -jar /opt/orgauth/app/orgauth-org.jar
+Restart=always
+RestartSec=5
+TimeoutStartSec=180
+TimeoutStopSec=30
+LimitNOFILE=65535
+# 禁止进程继承多余权限；如日志目录权限报错，先修 chown 再考虑关闭
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

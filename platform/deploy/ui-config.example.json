@@ -1,0 +1,32 @@
+{
+  "_comment": "v1.5 P3 前端配置包示例。通过 ORGAUTH_UI_CONFIG_FILE 指向本文件；未列出的 page/字段回落内置默认值（与改造前一致）。",
+  "pages": {
+    "role": {
+      "fields": {
+        "role_code": "角色编码",
+        "role_name": "角色名称",
+        "scope_type": "范围类型"
+      },
+      "list_columns": {
+        "role_code": true,
+        "role_name": true,
+        "scope_type": true,
+        "is_active": true
+      },
+      "dicts": {
+        "role_scope_type": [
+          { "value": "GLOBAL", "label": "GLOBAL · 全局" },
+          { "value": "ORG", "label": "ORG · 组织" },
+          { "value": "VIRTUAL_ORG", "label": "VIRTUAL_ORG · 虚拟组织" }
+        ],
+        "data_scope": [
+          { "value": "ORG_TREE", "label": "本组织及下级" },
+          { "value": "SELF", "label": "仅本人" },
+          { "value": "ALL", "label": "全部" },
+          { "value": "CUSTOM_EXPRESSION", "label": "自定义表达式" },
+          { "value": "COLLECTION", "label": "集合" }
+        ]
+      }
+    }
+  }
+}

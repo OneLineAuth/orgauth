@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.orgauth</groupId>
+        <artifactId>orgauth-backend-parent</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>orgauth-authz</artifactId>
+    <name>orgauth-authz</name>
+    <description>鉴权域：策略判定 / 资源目录 / 决策日志（骨架）</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-ai-query</artifactId>
+            <version>1.0.0-SNAPSHOT</version>
+        </dependency>
+
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-common</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-contract</artifactId>
+        </dependency>
+        <!-- L2 扩展点契约（ADR-014）：接口 + 只读 DTO + 内置默认实现，零框架依赖 -->
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-spi</artifactId>
+        </dependency>
+        <!-- v1.5 P1：插件宿主通过 Spring Boot 自动配置接入，插件 Bean 由它注册进本服务的 SpiRegistry。
+             业务代码不感知插件：SpiConfiguration 仍然只注入 ObjectProvider<ScopeResolver>。 -->
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-plugin-host</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-aop</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.mybatis.spring.boot</groupId>
+            <artifactId>mybatis-spring-boot-starter</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!--
+          AI 适配阶段 0 的契约用例 #20 要证明"MCP 工具的返回结构与 HTTP 一致"。
+          只有拿真实的 CheckDtos 序列化结果喂给 MCP 层来比对，这条断言才有意义
+          （换成 mcp 自己 module 里塞一份固定 JSON，就是在测自己的桩）。
+          纪律：<b>仅 test scope</b>。运行期 authz 不依赖 mcp，mcp 也不依赖 authz 任何类——
+          方向是 authz-test → mcp，mcp → JDK/Jackson，无环、不破 A1–A13。
+        -->
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-mcp</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- 继承 parent 的 copy-platform-sql：把 platform/sql 的 V1-V8 打包到 classpath:db/platform -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-resources-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>

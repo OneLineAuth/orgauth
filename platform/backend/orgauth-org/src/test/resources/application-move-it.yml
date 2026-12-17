@@ -1,0 +1,28 @@
+# =============================================================================
+# MOVE 执行集成测试专用配置
+#
+# 为什么必须独立库：MOVE 会重写整棵子树的 ltree path 与 depth，
+# 在演示库 orgauth 上跑测试会污染演示数据，而且很难恢复到确定基线。
+# 本文件固定连 orgauth_move_it（由 platform/sql/run-all.ps1 建结构）。
+#
+# 为什么关闭 Flyway：测试库是用 psql + run-all.ps1 建的，没有 flyway_schema_history；
+# Flyway 遇到"非空 schema + 无历史表"会直接启动失败（本地开发库同一原因）。
+# =============================================================================
+spring:
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:5432/orgauth_move_it
+    username: postgres
+    password: '${ORGAUTH_IT_DB_PASSWORD}'
+  flyway:
+    enabled: false
+
+orgauth:
+  tenant:
+    rls:
+      enabled: true
+      fail-fast: true
+
+logging:
+  level:
+    root: WARN
+    com.orgauth: INFO

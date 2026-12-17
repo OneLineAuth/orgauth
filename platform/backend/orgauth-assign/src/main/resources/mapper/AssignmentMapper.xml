@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  assignment 的时态 SQL（本模块唯一落地文件）。
+
+  三条铁律（与 OrgUnitMapper.xml 一致）：
+  1. 闭开区间：valid_from <= t AND valid_to > t
+  2. 当前态锚定 transaction_to = 'infinity'（走部分索引，且与时区无关）
+  3. 任何 SELECT 都必须带 tenant_id（G7 门禁），即使有 RLS 也不能省
+
+  ⚠ 列清单以 platform/sql/V4__assign.sql 为准（DDL 单一来源）。
+    注意 assignment **没有** ext 列；也没有 parent_id（层级在 org_hierarchy）。
+-->
+<mapper namespace="com.orgauth.assign.infra.AssignmentMapper">
+
+    <resultMap id="AssignmentResultMap" type="com.orgauth.assign.domain.Assignment">
+        <id property="id" column="assignment_id"/>
+        <result property="tenantId" column="tenant_id"/>
+        <result property="versionNo" column="version_no"/>
+        <result property="partyId" column="party_id"/>
+        <result property="orgUnitId" column="org_unit_id"/>
+        <result property="positionId" column="position_id"/>
+        <result property="orgNature" column="org_nature"/>
+        <result property="legalEntityId" column="legal_entity_id"/>
+        <result property="primary" column="is_primary"/>
+        <result property="assignmentType" column="assignment_type"
+                javaType="com.orgauth.assign.domain.AssignmentType"/>
+        <result property="recordStatus" column="record_status"
+                javaType="com.orgauth.common.temporal.RecordStatus"/>
+        <result property="validFrom" column="valid_from"/>
+        <result property="validTo" column="valid_to"/>
+        <result property="transactionFrom" column="transaction_from"/>
+        <result property="transactionTo" column="transaction_to"/>
+        <result property="createdBy" column="created_by"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedBy" column="updated_by"/>
+        <result property="updatedAt" column="updated_at"/>
+    </resultMap>
+
+    <select id="selectOne" resultMap="AssignmentResultMap">
+        SELECT assignment_id, tenant_id, version_no, party_id, org_unit_id, position_id,
+               org_nature, legal_entity_id, is_primary, assignment_type, record_status,
+               valid_from, valid_to, transaction_from, transaction_to,
+               created_by, created_at, updated_by, updated_at
+        FROM orgauth_assign.assignment
+        WHERE tenant_id = #{tenantId}
+          AND assignment_id = #{assignmentId}
+        <choose>
+            <!-- 场景 3：审计举证（as_of + as_known_at）：两条时间轴都要命中 -->
+            <when test="query.asKnownAt != null">
+                AND valid_from &lt;= #{query.asOf}
+                AND valid_to &gt; #{query.asOf}
+                AND transaction_from &lt;= #{query.asKnownAt}
+                AND transaction_to &gt; #{query.asKnownAt}
+            </when>
+            <!-- 场景 2：业务时点（只传 as_of），tx 轴取最新认知 -->
+            <when test="query.asOf != null">
+                AND valid_from &lt;= #{query.asOf}
+                AND valid_to &gt; #{query.asOf}
+                AND transaction_to = 'infinity'
+            </when>
+            <!-- 场景 1：当前态 -->
+            <otherwise>
+                AND valid_from &lt;= #{query.now}
+                AND valid_to &gt; #{query.now}
+                AND transaction_to = 'infinity'
+            </otherwise>
+        </choose>
+        ORDER BY version_no DESC
+        LIMIT 1
+    </select>
+
+    <select id="selectVersion" resultMap="AssignmentResultMap">
+        SELECT assignment_id, tenant_id, version_no, party_id, org_unit_id, position_id,
+               org_nature, legal_entity_id, is_primary, assignment_type, record_status,
+               valid_from, valid_to, transaction_from, transaction_to,
+               created_by, created_at, updated_by, updated_at
+        FROM orgauth_assign.assignment
+        WHERE tenant_id = #{tenantId}
+          AND assignment_id = #{assignmentId}
+          AND version_no = #{versionNo}
+    </select>
+
+    <select id="selectSnapshotPage" resultMap="AssignmentResultMap">
+        SELECT assignment_id, tenant_id, version_no, party_id, org_unit_id, position_id,
+               org_nature, legal_entity_id, is_primary, assignment_type, record_status,
+               valid_from, valid_to, transaction_from, transaction_to,
+               created_by, created_at, updated_by, updated_at
+        FROM orgauth_assign.assignment
+        WHERE tenant_id = #{tenantId}
+        ORDER BY assignment_id, version_no
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countAll" resultType="long">
+        SELECT count(*) FROM orgauth_assign.assignment WHERE tenant_id = #{tenantId}
+    </select>
+
+    <insert id="insertVersion" parameterType="com.orgauth.assign.domain.Assignment">
+        INSERT INTO orgauth_assign.assignment (
+            assignment_id, tenant_id, version_no, party_id, org_unit_id, position_id,
+            org_nature, legal_entity_id, is_primary, assignment_type, record_status,
+            valid_from, valid_to, transaction_from, transaction_to,
+            created_by, created_at, updated_by, updated_at
+        ) VALUES (
+            #{id}, #{tenantId}, #{versionNo}, #{partyId}, #{orgUnitId}, #{positionId},
+            #{orgNature}, #{legalEntityId}, #{primary}, #{assignmentType}, #{recordStatus},
+            #{validFrom}, #{validTo}, #{transactionFrom}, #{transactionTo},
+            #{createdBy}, #{createdAt}, #{updatedBy}, #{updatedAt}
+        )
+    </insert>
+
+    <!--
+      全项目唯一允许的 UPDATE 形态：只改闭合列 + CAS 条件。
+      TemporalWriteGuard.assertClosureColumns 会在运行期拒绝把它扩展成"顺便改业务列"。
+    -->
+    <update id="casCloseCurrent">
+        UPDATE orgauth_assign.assignment
+        SET valid_to       = #{closingValidTo},
+            transaction_to = #{transactionNow},
+            record_status  = 'SUPERSEDED',
+            updated_by     = #{actorId},
+            updated_at     = #{transactionNow}
+        WHERE tenant_id = #{tenantId}
+          AND assignment_id = #{assignmentId}
+          AND version_no = #{expectedVersionNo}
+          AND transaction_to = 'infinity'
+    </update>
+
+    <!--
+      应用层可读性前置检查：给定时点是否已有主任职（最终由 X01 排他约束裁判）。
+      时点必须是"这次写入的 effectiveFrom"，不能固定用 now：未来生效的调岗会提前
+      插入新任职，用 now 检查会把"尚未生效的旧主职"误判成冲突。
+    -->
+    <select id="countActivePrimary" resultType="int">
+        SELECT count(1)
+        FROM orgauth_assign.assignment
+        WHERE tenant_id = #{tenantId}
+          AND party_id = #{partyId}
+          AND is_primary = TRUE
+          AND org_nature = 'EMPLOYMENT'
+          AND valid_from &lt;= #{at}
+          AND valid_to &gt; #{at}
+          AND transaction_to = 'infinity'
+    </select>
+
+</mapper>

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.orgauth</groupId>
+        <artifactId>orgauth-backend-parent</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>orgauth-ai-query</artifactId>
+    <name>orgauth-ai-query</name>
+    <description>问数 SDK：把 row_filters / field_policy 翻译成只读 SQL（纯函数，零 DDL、零授权逻辑）</description>
+
+    <!--
+      刻意不依赖任何内核模块与 Spring：
+      1) 本模块只做"翻译"，一旦能 import authz 的类，就容易顺手在 SDK 里算权限
+         （契约 §9.2 明确：消费方不得自己扩大权限）；
+      2) 可被任意调用方（Java 服务 / CLI / 测试）复用，不需要拖 Spring 上下文。
+      真实执行需要 JDBC，但它属于"调用方的事"，本模块只产出 SQL + 绑定参数。
+    -->
+    <dependencies>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- 真库验收（Q1–Q8）用；版本由 spring-boot-starter-parent 统一管理，测试作用域不传递 -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>

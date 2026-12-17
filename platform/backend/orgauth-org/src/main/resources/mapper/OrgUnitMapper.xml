@@ -1,0 +1,233 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  org_unit 的时态 SQL（唯一落地文件）。
+
+  与 common 的 TemporalSqlBuilder 是"同一份规范的两处表达"：
+  MyBatis 的 <sql> 片段无法在运行期由 Java 生成，所以谓词必须在这里再写一次。
+  配套测试 OrgUnitTemporalSqlTest 会断言：比较符号、infinity 哨兵、三个分支、
+  唯一 UPDATE 的列白名单 —— 防止有人把 ">" 改成 ">="（一天出现两条当前行的事故）。
+
+  三条铁律：
+  1. 闭开区间：valid_from <= t AND valid_to > t
+  2. 当前态锚定 transaction_to = 'infinity'（走部分索引，且与时区无关）
+  3. 任何 SELECT 都必须带 tenant_id（G7 门禁），即使有 RLS 也不能省
+
+  ⚠ 列清单以 platform/sql/V3__org.sql 为准（DDL 单一来源，评审 F1）：
+    org_unit **没有** parent_id 列 —— 父子关系在 orgauth_org.org_hierarchy。
+    所以 parent_id 只能用 LATERAL 子查询取（多视图下先按 path 取一条，见 TODO）。
+-->
+<mapper namespace="com.orgauth.org.infra.OrgUnitMapper">
+
+    <resultMap id="OrgUnitResultMap" type="com.orgauth.org.domain.OrgUnit">
+        <id property="id" column="org_unit_id"/>
+        <result property="tenantId" column="tenant_id"/>
+        <result property="versionNo" column="version_no"/>
+        <result property="orgCode" column="org_code"/>
+        <result property="orgName" column="org_name"/>
+        <result property="orgNature" column="org_nature"
+                javaType="com.orgauth.org.domain.OrgUnitNature"/>
+        <result property="lifecycleStatus" column="lifecycle_status"
+                javaType="com.orgauth.org.domain.LifecycleStatus"/>
+        <result property="legalEntityId" column="legal_entity_id"/>
+        <!-- parentId 是派生字段（来自 org_hierarchy），SQL 里通过 p.parent_id 别名填充 -->
+        <result property="parentId" column="parent_id"/>
+        <result property="ext" column="ext" jdbcType="VARCHAR"/>
+        <result property="validFrom" column="valid_from"/>
+        <result property="validTo" column="valid_to"/>
+        <result property="transactionFrom" column="transaction_from"/>
+        <result property="transactionTo" column="transaction_to"/>
+        <result property="recordStatus" column="record_status"
+                javaType="com.orgauth.common.temporal.RecordStatus"/>
+        <result property="createdBy" column="created_by"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedBy" column="updated_by"/>
+        <result property="updatedAt" column="updated_at"/>
+    </resultMap>
+
+    <!-- 无别名版本：countByCode 等单表语句用 -->
+    <sql id="OrgUnitColumns">
+        org_unit_id, tenant_id, version_no, org_code, org_name, org_nature, lifecycle_status,
+        legal_entity_id, ext::text AS ext,
+        valid_from, valid_to, transaction_from, transaction_to,
+        record_status, created_by, created_at, updated_by, updated_at
+    </sql>
+
+    <!-- 带 ou 别名的版本：需要 JOIN org_hierarchy 取 parent_id 时用 -->
+    <sql id="OrgUnitColumnsOu">
+        ou.org_unit_id, ou.tenant_id, ou.version_no, ou.org_code, ou.org_name, ou.org_nature,
+        ou.lifecycle_status, ou.legal_entity_id, ou.ext::text AS ext,
+        ou.valid_from, ou.valid_to, ou.transaction_from, ou.transaction_to,
+        ou.record_status, ou.created_by, ou.created_at, ou.updated_by, ou.updated_at
+    </sql>
+
+    <!--
+      父节点派生：org_unit 表里没有 parent_id，父子关系在 org_hierarchy。
+      这里取"当前认知 + 当前 valid 窗口"下 path 最短的一条（根到叶的第一段）。
+      TODO：调用方传入 view_code 后，应改为按 view_id 精确过滤 —— 多视图时同一 child 有多个父，
+            契约 /org-tree 的 parent_id 语义需要按视图解释（已列入待裁决）。
+    -->
+    <sql id="ParentIdLateralJoin">
+        LEFT JOIN LATERAL (
+            SELECT h.parent_id
+            FROM orgauth_org.org_hierarchy h
+            WHERE h.child_id = ou.org_unit_id
+              AND h.tenant_id = ou.tenant_id
+              AND h.transaction_to = 'infinity'
+              AND h.valid_from &lt;= #{query.now}
+              AND h.valid_to &gt; #{query.now}
+            ORDER BY h.path
+            LIMIT 1
+        ) p ON TRUE
+    </sql>
+
+    <!--
+      三场景查询：与冻结包 §8.1 逐字对应。
+      用 <choose> 而不是三个方法，是为了让租户条件、排序列、谓词只有一份。
+    -->
+    <select id="selectOne" resultMap="OrgUnitResultMap">
+        SELECT <include refid="OrgUnitColumnsOu"/>, p.parent_id AS parent_id
+        FROM orgauth_org.org_unit ou
+        <include refid="ParentIdLateralJoin"/>
+        WHERE ou.tenant_id = #{tenantId}
+          AND ou.org_unit_id = #{orgUnitId}
+        <choose>
+            <!-- 场景 3：审计举证（as_of + as_known_at）：两条时间轴都必须命中 -->
+            <when test="query.asKnownAt != null">
+                AND ou.valid_from &lt;= #{query.asOf}
+                AND ou.valid_to &gt; #{query.asOf}
+                AND ou.transaction_from &lt;= #{query.asKnownAt}
+                AND ou.transaction_to &gt; #{query.asKnownAt}
+            </when>
+            <!-- 场景 2：业务时点（只传 as_of），tx 轴取"最新认知"。
+                 2026-11-06 修复：原来要求 transaction_to='infinity'，
+                 导致"被后续版本取代的旧行"在任何历史时点都查不到 ——
+                 改个名字就查不到原名，撤销后就查不到撤销前的样子。
+                 现在只要求 transaction_from <= now（都是当前已知的行），
+                 业务时点交给 valid 窗口判断。 -->
+            <when test="query.asOf != null">
+                AND ou.valid_from &lt;= #{query.asOf}
+                AND ou.valid_to &gt; #{query.asOf}
+                AND ou.transaction_from &lt;= #{query.now}
+            </when>
+            <!-- 场景 1：当前态。
+                 2026-11-06 修复：原来要求 transaction_to='infinity'（事务开口的那一行），
+                 但"未来生效的计划版本"插入时会把旧版本立即闭合，
+                 于是 in [now, 生效日) 这段时间里，实体没有任何"事务开口且业务有效"的行 → 查不到。
+                 正确规则：取"业务上已生效的最高版本"——valid_from <= now，
+                 不看事务轴开闭，靠 version_no 取最新。
+                 这样 11-06 查到 v1(NORMAL)、11-11 查到 v2(DISSOLVED)，中间没有空窗。 -->
+            <otherwise>
+                AND ou.valid_from &lt;= #{query.now}
+                AND ou.transaction_from &lt;= #{query.now}
+            </otherwise>
+        </choose>
+        ORDER BY ou.version_no DESC
+        LIMIT 1
+    </select>
+
+    <!--
+      直接下级：关系在 org_hierarchy，不在 org_unit。
+      关系表与节点表都必须是"当前认知 + 当前 valid 窗口"，否则会出现"父节点已撤销、子节点还挂在下面"。
+    -->
+    <select id="selectByParent" resultMap="OrgUnitResultMap">
+        SELECT DISTINCT <include refid="OrgUnitColumnsOu"/>, p.parent_id AS parent_id
+        FROM orgauth_org.org_unit ou
+        JOIN orgauth_org.org_hierarchy h
+          ON h.child_id = ou.org_unit_id
+         AND h.tenant_id = ou.tenant_id
+        <include refid="ParentIdLateralJoin"/>
+        WHERE ou.tenant_id = #{tenantId}
+          AND h.parent_id = #{parentId}
+          AND h.transaction_to = 'infinity'
+          AND h.valid_from &lt;= #{query.now}
+          AND h.valid_to &gt; #{query.now}
+          AND ou.valid_from &lt;= #{query.now}
+          AND ou.valid_to &gt; #{query.now}
+          AND ou.transaction_to = 'infinity'
+        ORDER BY ou.org_code
+    </select>
+
+    <!-- U01 编码占用检查：包含历史与已撤销行（编码永不复用） -->
+    <select id="countByCode" resultType="int">
+        SELECT count(1)
+        FROM orgauth_org.org_unit
+        WHERE tenant_id = #{tenantId}
+          AND org_code = #{orgCode}
+    </select>
+
+    <!-- 按编码取当前热行：仅用于 409 冲突体回带 existing_org_name -->
+    <select id="selectCurrentByCode" resultMap="OrgUnitResultMap">
+        SELECT <include refid="OrgUnitColumns"/>
+        FROM orgauth_org.org_unit
+        WHERE tenant_id = #{tenantId}
+          AND org_code = #{orgCode}
+          AND valid_from &lt;= #{query.now}
+          AND valid_to &gt; #{query.now}
+          AND transaction_to = 'infinity'
+        ORDER BY version_no DESC
+        LIMIT 1
+    </select>
+
+    <!-- 该编码历史上最后一版的名称：用于 TS-ORG-1005 的 occupied_by_org_name -->
+    <select id="selectLatestNameByCode" resultType="string">
+        SELECT org_name
+        FROM orgauth_org.org_unit
+        WHERE tenant_id = #{tenantId}
+          AND org_code = #{orgCode}
+        ORDER BY version_no DESC
+        LIMIT 1
+    </select>
+
+    <!--
+      批量取当前态名称（id → name）：
+      唯一消费者是内部接口 /internal/v1/org-units/names，给 authz 的集合展开补 org_unit_name。
+      只投影两列、只取当前热行；authz 侧不得跨 schema 直读本表。
+    -->
+    <select id="selectCurrentNames" resultType="map">
+        SELECT org_unit_id AS "orgUnitId",
+               org_name    AS "orgName"
+        FROM orgauth_org.org_unit
+        WHERE tenant_id = #{tenantId}
+          AND transaction_to = 'infinity'
+          AND org_unit_id IN
+        <foreach collection="orgUnitIds" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        ORDER BY org_unit_id
+    </select>
+
+    <insert id="insertVersion" parameterType="com.orgauth.org.domain.OrgUnit">
+        INSERT INTO orgauth_org.org_unit (
+            org_unit_id, tenant_id, version_no, org_code, org_name, org_nature, lifecycle_status,
+            legal_entity_id, ext,
+            valid_from, valid_to, transaction_from, transaction_to,
+            record_status, created_by, created_at, updated_by, updated_at
+        ) VALUES (
+            #{id}, #{tenantId}, #{versionNo}, #{orgCode}, #{orgName}, #{orgNature},
+            #{lifecycleStatus}, #{legalEntityId}, CAST(#{ext} AS jsonb),
+            #{validFrom}, #{validTo}, #{transactionFrom}, #{transactionTo},
+            #{recordStatus}, #{createdBy}, #{createdAt}, #{updatedBy}, #{updatedAt}
+        )
+    </insert>
+
+    <!--
+      全项目唯一允许的 UPDATE。
+      只改闭合列 + CAS 条件；不要在后续迭代里"顺手"加业务列 ——
+      TemporalWriteGuard.assertClosureColumns 会在运行期拒绝这种改动。
+    -->
+    <update id="casCloseCurrent">
+        UPDATE orgauth_org.org_unit
+        SET valid_to        = #{closingValidTo},
+            transaction_to  = #{transactionNow},
+            record_status   = 'SUPERSEDED',
+            updated_by      = #{actorId},
+            updated_at      = #{transactionNow}
+        WHERE tenant_id = #{tenantId}
+          AND org_unit_id = #{orgUnitId}
+          AND version_no = #{expectedVersionNo}
+          AND transaction_to = 'infinity'
+    </update>
+
+</mapper>

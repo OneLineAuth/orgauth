@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  org_view_definition 管理端 SQL。
+
+  约定与其它 mapper 一致：
+   · SELECT 必带 tenant_id（RLS 只是第二道闸）；
+   · allowed_org_natures 是 JSONB，读时 ::text 交给应用层解析，写时 CAST(#{...} AS jsonb)；
+   · 停用是 is_active=FALSE，不物理删除（历史授权仍要能解释）。
+-->
+<mapper namespace="com.orgauth.org.infra.OrgViewMapper">
+
+    <sql id="ViewColumns">
+        view_id                          AS "viewId",
+        view_code                        AS "viewCode",
+        view_name                        AS "viewName",
+        allowed_org_natures::text        AS "allowedOrgNatures",
+        membership_carrier               AS "membershipCarrier",
+        participates_in_legal_reporting  AS "participatesInLegalReporting",
+        is_active                        AS "isActive"
+    </sql>
+
+    <select id="selectViews" resultType="map">
+        SELECT <include refid="ViewColumns"/>
+        FROM orgauth_org.org_view_definition
+        WHERE tenant_id = #{tenantId}
+        <if test="activeOnly">
+            AND is_active = TRUE
+        </if>
+        ORDER BY view_code
+    </select>
+
+    <select id="selectViewByCode" resultType="map">
+        SELECT <include refid="ViewColumns"/>
+        FROM orgauth_org.org_view_definition
+        WHERE tenant_id = #{tenantId}
+          AND view_code = #{viewCode}
+        LIMIT 1
+    </select>
+
+    <insert id="insertView">
+        INSERT INTO orgauth_org.org_view_definition (
+            view_id, tenant_id, view_code, view_name, allowed_org_natures,
+            membership_carrier, participates_in_legal_reporting, is_active,
+            created_by, created_at, updated_by, updated_at
+        ) VALUES (
+            #{viewId}, #{tenantId}, #{viewCode}, #{viewName},
+            CAST(#{allowedOrgNatures} AS jsonb),
+            #{membershipCarrier}, #{participatesInLegalReporting}, #{isActive},
+            #{actorId}, #{now}, #{actorId}, #{now}
+        )
+    </insert>
+
+    <update id="updateView">
+        UPDATE orgauth_org.org_view_definition
+        SET view_name                       = #{viewName},
+            allowed_org_natures             = CAST(#{allowedOrgNatures} AS jsonb),
+            membership_carrier              = #{membershipCarrier},
+            participates_in_legal_reporting = #{participatesInLegalReporting},
+            is_active                       = #{isActive},
+            updated_by                      = #{actorId},
+            updated_at                      = #{now}
+        WHERE tenant_id = #{tenantId}
+          AND view_id = #{viewId}
+    </update>
+
+    <select id="countCurrentNodes" resultType="long">
+        SELECT count(*)
+        FROM orgauth_org.org_hierarchy
+        WHERE tenant_id = #{tenantId}
+          AND view_id = #{viewId}
+          AND transaction_to = 'infinity'::timestamptz
+    </select>
+
+</mapper>

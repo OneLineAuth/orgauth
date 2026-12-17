@@ -1,0 +1,158 @@
+/**
+ * 全局样式入口
+ * 只在 main.ts 引入一次；组件内一律 scoped，禁止污染全局。
+ */
+@use './variables.scss' as v;
+@use './states.scss';
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+:root {
+  /* 左侧栏统一宽度：组织架构树 / 角色列表共用，避免同层级页面宽度不一致。
+     240 → 288：组织树名称需要 2 行完整展示，过窄会把部门名挤成"集团综…"。 */
+  --orgauth-sidebar-w: 288px;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei',
+    Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-size: v.$fs-md;
+  color: v.$c-text;
+  background: v.$c-bg;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: v.$c-primary;
+  text-decoration: none;
+}
+
+/* 表格类页面通用容器 */
+.page {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: v.$c-bg;
+}
+
+.page__header {
+  display: flex;
+  align-items: flex-start;
+  gap: v.$space-4;
+  padding: v.$space-4 v.$space-6;
+  background: #fff;
+  border-bottom: 1px solid v.$c-border;
+}
+
+.page__heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.page__title {
+  margin: 0;
+  font-size: v.$fs-lg;
+  font-weight: 600;
+  color: v.$c-text-strong;
+}
+
+.page__desc {
+  margin-top: 4px;
+  font-size: v.$fs-sm;
+  color: v.$c-text-secondary;
+}
+
+.page__actions {
+  display: flex;
+  gap: v.$space-2;
+  flex: none;
+}
+
+.page__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: v.$space-5 v.$space-6;
+}
+
+.card {
+  background: #fff;
+  border: 1px solid v.$c-border;
+  border-radius: v.$radius-lg;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: v.$fs-md;
+  background: #fff;
+
+  th,
+  td {
+    padding: 10px v.$space-4;
+    text-align: left;
+    border-bottom: 1px solid v.$c-border-light;
+  }
+
+  th {
+    /* 与角色权限页的 .mini-table 统一：浅底 + 中灰字，避免表头与容器浅灰糊在一起 */
+    background: #f9fafb;
+    color: #6b7280;
+    font-weight: 500;
+    white-space: nowrap;
+    border-bottom: 1px solid v.$c-border;
+  }
+
+  tbody tr:hover {
+    background: v.$c-bg-hover;
+  }
+}
+
+/* 与 Element Plus 的 el-table 对齐同一套表头视觉：
+   控制台里两种表格实现并存（自绘 .data-table 与 el-table），
+   样式不统一会出现"有的页面表头正常、有的糊在背景里"。 */
+.el-table th.el-table__cell {
+  background: #f9fafb !important;
+  color: #6b7280;
+  font-weight: 500;
+}
+
+.badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: v.$fs-sm;
+  font-weight: 500;
+
+  &--green {
+    background: #dcfce7;
+    color: #166534;
+  }
+  &--blue {
+    background: #dbeafe;
+    color: #1e40af;
+  }
+  &--red {
+    background: #fee2e2;
+    color: #991b1b;
+  }
+  &--gray {
+    background: v.$c-border-light;
+    color: #4b5563;
+  }
+  &--amber {
+    background: #fef3c7;
+    color: #92400e;
+  }
+}

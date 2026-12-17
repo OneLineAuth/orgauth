@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>com.orgauth</groupId>
+  <artifactId>orgauth-constraint-it</artifactId>
+  <version>1.0.0-SNAPSHOT</version>
+  <packaging>jar</packaging>
+
+  <name>orgauth-constraint-it</name>
+  <description>
+    OrgAuth CI 门禁 G3：9 条防篡改硬约束的集成测试（JUnit5 + Testcontainers + 真 PostgreSQL 14）。
+    断言对象是数据库行为（SQLState / 行可见性 / 约束名），不是业务返回值。
+  </description>
+
+  <properties>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+    <maven.compiler.release>17</maven.compiler.release>
+    <junit.version>5.10.2</junit.version>
+    <assertj.version>3.25.3</assertj.version>
+    <testcontainers.version>1.19.8</testcontainers.version>
+    <postgresql.version>42.7.3</postgresql.version>
+    <slf4j.version>2.0.13</slf4j.version>
+    <!--
+      orgauth.db.guards=false（默认）：只跑"冻结包已给出 DDL 落地形式"的约束。
+      orgauth.db.guards=true  ：额外装载 db/90_guards.sql（G-1 虚拟域隔离触发器），
+                                对应 UAT-2；G-1 并入 V9__guards.sql 后可改为默认装载。
+    -->
+    <orgauth.db.guards>false</orgauth.db.guards>
+    <!--
+      外部库模式（没有 Docker 时用）：
+        留空 = 启动 Testcontainers 容器（CI 默认，PG 14，从零建库）
+        填值 = 直接连这个库，跳过容器与迁移（本地开发用，需已执行 build-db.ps1）
+      用法：
+        mvn -Dorgauth.it.url=jdbc:postgresql://localhost:5432/orgauth \
+            -Dorgauth.it.user=postgres -Dorgauth.it.password=*** verify
+    -->
+    <orgauth.it.url></orgauth.it.url>
+    <orgauth.it.user>postgres</orgauth.it.user>
+    <orgauth.it.password></orgauth.it.password>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>${junit.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.assertj</groupId>
+      <artifactId>assertj-core</artifactId>
+      <version>${assertj.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers</artifactId>
+      <version>${testcontainers.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>postgresql</artifactId>
+      <version>${testcontainers.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>${testcontainers.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.postgresql</groupId>
+      <artifactId>postgresql</artifactId>
+      <version>${postgresql.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-simple</artifactId>
+      <version>${slf4j.version}</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <!--
+    与 backend/pom.xml 一致：CI 沙箱下 platform/ 可能不可写，传入
+    -Dorgauth.build.root=<可写目录> 时把构建目录重定向到 <可写目录>/<artifactId>；
+    不传时保持默认 target。
+  -->
+  <profiles>
+    <profile>
+      <id>relocatable-build-dir</id>
+      <activation>
+        <property>
+          <name>orgauth.build.root</name>
+        </property>
+      </activation>
+      <build>
+        <directory>${orgauth.build.root}/${project.artifactId}</directory>
+      </build>
+    </profile>
+  </profiles>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.13.0</version>
+        <configuration>
+          <release>${maven.compiler.release}</release>
+          <encoding>UTF-8</encoding>
+        </configuration>
+      </plugin>
+
+      <!-- 约束类测试打真库，必须走 failsafe（integration-test 阶段），不混进 surefire 单测 -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.2.5</version>
+        <configuration>
+          <skipTests>true</skipTests>
+        </configuration>
+      </plugin>
+
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+        <version>3.2.5</version>
+        <configuration>
+          <!-- 本模块的类名按 UAT 语义命名（*Test），故把 failsafe 的 includes 显式打开 -->
+          <includes>
+            <include>**/*Test.java</include>
+          </includes>
+          <systemPropertyVariables>
+            <orgauth.db.guards>${orgauth.db.guards}</orgauth.db.guards>
+            <orgauth.it.url>${orgauth.it.url}</orgauth.it.url>
+            <orgauth.it.user>${orgauth.it.user}</orgauth.it.user>
+            <orgauth.it.password>${orgauth.it.password}</orgauth.it.password>
+          </systemPropertyVariables>
+          <trimStackTrace>false</trimStackTrace>
+        </configuration>
+        <executions>
+          <execution>
+            <id>g3-constraint-it</id>
+            <goals>
+              <goal>integration-test</goal>
+              <goal>verify</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

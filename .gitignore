@@ -1,0 +1,54 @@
+# 构建产物
+**/target/
+**/node_modules/
+**/dist/
+**/.vite/
+
+# 依赖缓存（本地 Maven 仓库镜像）
+.m2repo/
+
+# 临时与发布包（体积大、可重建）
+_tmp/
+release/
+*.zip
+*.jar
+*.war
+
+# 日志与临时文件
+*.log
+*.bak
+*.bak.*
+*.tmp
+*.swp
+.DS_Store
+
+# 验收报告（本地生成）
+.acl-reports/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# 环境变量（可能含密钥）
+.env
+*.env.local
+
+# 部署产物与备份（体积大、含数据）
+platform/deploy/*.tar.gz
+platform/deploy/bundle/
+platform/backups/
+platform/e2e/results/
+.acl-recovery/
+# 性能测试产物（含环境快照，可能带口令）
+platform/perf/results/
+
+# 临时验证残留（2026-12 清理；同类文件不要再入库）
+_probe_write.txt
+_askpass*
+*.tmp-*
+.tmp-*
+
+# 公开导出/自检脚本必须跟踪（上面的 release/ 是构建发布包，不含本目录）
+!platform/scripts/release/
+!platform/scripts/release/**

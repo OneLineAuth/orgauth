@@ -1,0 +1,140 @@
+server:
+  # 默认端口改为不常用端口；可用 ORGAUTH_ORG_PORT 覆盖（start-all.ps1 也支持 -OrgPort）
+  port: ${ORGAUTH_ORG_PORT:18081}
+
+spring:
+  application:
+    name: orgauth-org
+
+  # 一个服务独占一个 schema（规范 §5）。同实例不同 schema = 逻辑分库，不是微服务，
+  # 运维不要按微服务做独立备份/扩容。
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:orgauth}
+    username: ${DB_USER:orgauth_org}
+    password: ${DB_PASSWORD:orgauth_org}
+    hikari:
+      pool-name: orgauth-org-pool
+      maximum-pool-size: 20
+      minimum-idle: 2
+      connection-timeout: 3000
+      # 会话时区固定 UTC：timestamptz 的文本化依赖会话 TimeZone，
+      # 冻结包 N18/N20 的教训就是"时区一变，部分索引谓词不命中"。
+      connection-init-sql: SET TimeZone = 'UTC'
+
+  # ---------------------------------------------------------------------------
+  # DDL 单一来源 = platform/sql（评审 F1）。任何模块不得自带 Flyway 迁移脚本。
+  # 服务只从 classpath:db/platform 读取父 POM 按显式清单打包进来的 V1-V8。
+  # V1__bootstrap 自建 orgauth_* schema，故这里 default-schema=public（history 表落 public）。
+  # 生产建议由独立迁移任务执行、服务置 FLYWAY_ENABLED=false（多实例并发迁移只是白等锁）。
+  # ---------------------------------------------------------------------------
+  flyway:
+    enabled: ${FLYWAY_ENABLED:true}
+    locations: ${ORGAUTH_FLYWAY_LOCATIONS:classpath:db/platform}
+    default-schema: public
+    schemas: public
+    table: flyway_schema_history
+    baseline-on-migrate: false
+    validate-on-migrate: true
+    # 生产禁止 clean，也禁止 baseline 吃掉既有表
+    clean-disabled: true
+
+  # 契约 §0.1 / §2：响应与事件一律 snake_case（trace_id / org_unit_id / entity_version）。
+  # 全局命名策略优于逐字段 @JsonProperty —— 后者漏一个就是一次契约事故。
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+    default-property-inclusion: always
+
+mybatis:
+  mapper-locations: classpath*:mapper/**/*.xml
+  # 只注册这一个包：Instant 的 infinity 处理（见 TemporalInstantTypeHandler）
+  type-handlers-package: com.orgauth.common.temporal.mybatis
+  configuration:
+    map-underscore-to-camel-case: false   # 已用 resultMap 显式映射，避免隐式规则掩盖字段漏配
+    default-enum-type-handler: org.apache.ibatis.type.EnumTypeHandler
+    jdbc-type-for-null: 'NULL'
+    # 开发期打印 SQL；生产由 logback 关掉
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+
+orgauth:
+  # 功能开关（部署级）。批量导入稳定性未验证前默认关闭：接口 403，前端入口隐藏。
+  # 开放方式：ORGAUTH_BULK_IMPORT_ENABLED=true（或本项改为 true）后重启。
+  features:
+    bulk-import-enabled: ${ORGAUTH_BULK_IMPORT_ENABLED:false}
+  # v1.5 P2 白标（部署级，优先级最高）。留空 = OrgAuth默认值；改完重启生效，不需要重新构建前端。
+  brand:
+    product-name: ${ORGAUTH_BRAND_PRODUCT_NAME:}
+    logo-url: ${ORGAUTH_BRAND_LOGO_URL:}
+    theme-primary: ${ORGAUTH_BRAND_THEME_PRIMARY:}
+    login-title: ${ORGAUTH_BRAND_LOGIN_TITLE:}
+    login-subtitle: ${ORGAUTH_BRAND_LOGIN_SUBTITLE:}
+    footer-text: ${ORGAUTH_BRAND_FOOTER_TEXT:}
+    favicon-url: ${ORGAUTH_BRAND_FAVICON_URL:}
+  # v1.5 P3 前端配置包（字段标签 / 列表列显隐 / 字典项）；留空 = 内置默认配置
+  ui:
+    config-file: ${ORGAUTH_UI_CONFIG_FILE:}
+  rate-limit:
+    enabled: ${ORGAUTH_RATE_LIMIT_ENABLED:true}
+    login-per-minute: ${ORGAUTH_RATE_LIMIT_LOGIN_PER_MINUTE:10}
+    check-per-minute: ${ORGAUTH_RATE_LIMIT_CHECK_PER_MINUTE:120}
+  admin:
+    auth:
+      mode: ${ORGAUTH_ADMIN_AUTH_MODE:dev}
+      token-secret: ${ORGAUTH_ADMIN_TOKEN_SECRET:}
+      gateway-secret: ${ORGAUTH_GATEWAY_SECRET:}
+      local-username: ${ORGAUTH_LOCAL_ADMIN_USERNAME:}
+      local-password: ${ORGAUTH_LOCAL_ADMIN_PASSWORD:}
+      local-tenant: ${ORGAUTH_LOCAL_ADMIN_TENANT:}
+      local-party: ${ORGAUTH_LOCAL_ADMIN_PARTY:}
+      local-role: ${ORGAUTH_LOCAL_ADMIN_ROLE:platform_admin}
+      token-ttl-seconds: ${ORGAUTH_ADMIN_TOKEN_TTL:1800}
+      act-as-enabled: ${ORGAUTH_ACT_AS_ENABLED:true}
+      demo-login-enabled: ${ORGAUTH_ADMIN_AUTH_DEMO_LOGIN_ENABLED:false}
+      check-require-api-key: ${ORGAUTH_CHECK_REQUIRE_API_KEY:false}
+      check-api-key: ${ORGAUTH_CHECK_API_KEY:}
+  id:
+    # 生产必须每个 Pod 唯一（TODO：从 Nacos/环境变量注入并在启动时校验）
+    worker-id: 1
+    datacenter-id: 1
+
+  tenant:
+    rls:
+      enabled: true
+      # 切面没在事务内 = RLS 没生效，必须炸而不是静默降级
+      fail-fast: true
+
+  # 变更域可靠性/日志保留
+  change:
+    stale-hours: ${ORGAUTH_CHANGE_STALE_HOURS:24}
+    log-retention-days: ${ORGAUTH_CHANGE_LOG_RETENTION_DAYS:180}
+
+  # 跨服务调用：assign 的地址必须可配置（端口自定义后不能写死 8083）
+  assign:
+    base-url: ${ORGAUTH_ASSIGN_BASE_URL:http://127.0.0.1:18083}
+
+  # 列可变性矩阵：直接对应冻结包 §3.1 的 org_unit 行。
+  # 改这里等于改数据安全策略，必须走 PR + 架构师 review。
+  temporal:
+    tables:
+      org_unit:
+        immutable-columns: [tenant_id, org_unit_id, org_code]
+        system-only-columns: [lifecycle_status, legal_entity_id, org_nature]
+
+  # ADR-020：试用授权。默认关闭 = 与未引入 license 时完全一致（零 bean / 零 filter / 零 IO）。
+  license:
+    enabled: ${ORGAUTH_LICENSE_ENABLED:false}
+    file: ${ORGAUTH_LICENSE_FILE:./license.json}
+    public-key: ${ORGAUTH_LICENSE_PUBLIC_KEY:}
+    public-key-path: ${ORGAUTH_LICENSE_PUBLIC_KEY_PATH:}
+    product-id: ${ORGAUTH_LICENSE_PRODUCT_ID:ORGAUTH}
+    grace-days: ${ORGAUTH_LICENSE_GRACE_DAYS:7}
+    state-dir: ${ORGAUTH_LICENSE_STATE_DIR:${user.home}/.orgauth/license}
+    audit-tenant: ${ORGAUTH_LICENSE_AUDIT_TENANT:T-SYSTEM}
+    session-ttl-seconds: ${ORGAUTH_LICENSE_SESSION_TTL:1800}
+
+logging:
+  level:
+    root: INFO
+    com.orgauth: DEBUG
+  pattern:
+    # 每条日志带 trace_id；tenant_id 由业务日志显式携带（避免把 PII 塞进日志框架）
+    console: "%d{HH:mm:ss.SSS} %-5level [%X{trace_id}] %logger{36} - %msg%n"

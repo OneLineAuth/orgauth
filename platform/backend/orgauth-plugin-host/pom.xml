@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.orgauth</groupId>
+        <artifactId>orgauth-backend-parent</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>orgauth-plugin-host</artifactId>
+    <name>orgauth-plugin-host</name>
+    <description>
+        插件宿主（v1.5 P1）：plugins/&lt;id&gt;/plugin.jar + manifest.json 的独立 ClassLoader 加载、
+        契约版本校验、禁止项扫描、失败隔离与 Spring Bean 注册。
+        本模块只依赖 orgauth-spi / orgauth-contract，不依赖任何业务模块：
+        插件宿主一旦知道 authz/core/org 的内部结构，隔离边界就已失守。
+    </description>
+
+    <dependencies>
+        <!-- 父委托白名单只开放这两个契约模块，宿主自身也只能看到它们 -->
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-spi</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-contract</artifactId>
+        </dependency>
+
+        <!-- 仅用于 BeanFactoryPostProcessor 注册插件 Bean；不引入 web / jdbc / mybatis -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-context</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+
+        <!-- manifest.json 解析；Jackson 已在平台依赖树内（spring-boot-starter-web），不是新增技术栈 -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- 日志断言：验证“插件目录不存在”必须是 WARN，不能退化成静默 INFO -->
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-classic</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- 测试夹具需要 @RestController 来验证禁止项扫描（不参与运行时代码） -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-web</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!--
+              插件宿主不是应用模块，不携带 platform/sql 的 DDL：
+              1) 它不应该成为第二个 Flyway 扫描源（同名版本会触发 "Found more than one migration"）；
+              2) 插件宿主本身也在"不得包含 DDL"的约束精神内。
+              父 POM 的 copy-platform-sql 在这里显式置空；jar 再排除一次作为防御。
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-resources-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>copy-platform-sql</id>
+                        <phase>none</phase>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <excludes>
+                        <exclude>db/platform/**</exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

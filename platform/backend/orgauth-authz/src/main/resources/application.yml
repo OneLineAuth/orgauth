@@ -1,0 +1,173 @@
+server:
+  # 默认端口改为不常用端口；可用 ORGAUTH_AUTHZ_PORT 覆盖（start-all.ps1 也支持 -AuthzPort）
+  port: ${ORGAUTH_AUTHZ_PORT:18084}
+
+spring:
+  application:
+    name: orgauth-authz
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:orgauth}
+    username: ${DB_USER:orgauth_authz}
+    password: ${DB_PASSWORD:orgauth_authz}
+    hikari:
+      pool-name: orgauth-authz-pool
+      # 30 → 50（v1.5）：决策日志异步 flush 需要一个独立连接，而压测并发线程数（32）本身
+      # 已接近/超过 30，写入线程排在请求线程后面等连接（实测单批 500 条从 25ms 涨到 ~195ms，
+      # 队列被追满后触发大量同步降级）。池上限必须 ≥ 并发线程 + 后台写线程 + 余量。
+      # 可配：ORGAUTH_DB_POOL_MAX / ORGAUTH_DB_POOL_MIN（PG max_connections=100）。
+      maximum-pool-size: ${ORGAUTH_DB_POOL_MAX:50}
+      minimum-idle: ${ORGAUTH_DB_POOL_MIN:8}
+      connection-timeout: ${ORGAUTH_DB_CONNECTION_TIMEOUT_MS:2000}
+      connection-init-sql: SET TimeZone = 'UTC'
+      data-source-properties:
+        # ADR-018 §3 / v1.5：决策日志批量写走 JDBC batchUpdate，驱动侧再合并成多 VALUES，
+        # 500 条一批只发一次网络往返。只影响批量语句，单条 SQL 行为不变。
+        reWriteBatchedInserts: true
+  # DDL 单一来源 = platform/sql（评审 F1）：模块内不得自带迁移脚本，
+  # 只读 classpath:db/platform（父 POM 按显式清单打包的 V1-V8）。
+  flyway:
+    enabled: ${FLYWAY_ENABLED:true}
+    locations: ${ORGAUTH_FLYWAY_LOCATIONS:classpath:db/platform}
+    default-schema: public
+    schemas: public
+    table: flyway_schema_history
+    baseline-on-migrate: false
+    validate-on-migrate: true
+    clean-disabled: true
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+    default-property-inclusion: always
+
+mybatis:
+  mapper-locations: classpath*:mapper/**/*.xml
+  type-handlers-package: com.orgauth.common.temporal.mybatis
+  configuration:
+    default-enum-type-handler: org.apache.ibatis.type.EnumTypeHandler
+    jdbc-type-for-null: 'NULL'
+
+orgauth:
+  # 功能开关（部署级）：批量导入默认关闭，ui-config 把它下发给前端控制入口显隐。
+  features:
+    bulk-import-enabled: ${ORGAUTH_BULK_IMPORT_ENABLED:false}
+  # v1.5 P2 白标（部署级，优先级最高）。留空 = OrgAuth默认值；改完重启生效，不需要重新构建前端。
+  # 优先级：部署级（本配置 / ORGAUTH_BRAND_*） > 插件 manifest.branding > OrgAuth默认值。
+  brand:
+    product-name: ${ORGAUTH_BRAND_PRODUCT_NAME:}
+    logo-url: ${ORGAUTH_BRAND_LOGO_URL:}
+    theme-primary: ${ORGAUTH_BRAND_THEME_PRIMARY:}
+    login-title: ${ORGAUTH_BRAND_LOGIN_TITLE:}
+    login-subtitle: ${ORGAUTH_BRAND_LOGIN_SUBTITLE:}
+    footer-text: ${ORGAUTH_BRAND_FOOTER_TEXT:}
+    favicon-url: ${ORGAUTH_BRAND_FAVICON_URL:}
+  # v1.5 P3 前端配置包（字段标签 / 列表列显隐 / 字典项）；留空 = 内置默认配置
+  ui:
+    config-file: ${ORGAUTH_UI_CONFIG_FILE:}
+  # v1.5 P1：二开插件目录。每个子目录一个插件（plugin.jar + manifest.json）。
+  # 相对路径按 jar 所在目录解析（不是启动时的工作目录）；ISV 部署请直接用绝对路径。
+  # 目录不存在 / 单个插件损坏都不阻断启动，但目录不存在会打 WARN（防止插件静默失效）。
+  plugins:
+    enabled: ${ORGAUTH_PLUGINS_ENABLED:true}
+    dir: ${ORGAUTH_PLUGINS_DIR:./plugins}
+  rate-limit:
+    enabled: ${ORGAUTH_RATE_LIMIT_ENABLED:true}
+    login-per-minute: ${ORGAUTH_RATE_LIMIT_LOGIN_PER_MINUTE:10}
+    # P0-3：默认 120/min 会把正常集成打成 429。600,000/min ≈ 10,000 req/s/API Key，
+    # 高于单机实测能力（P0 修复后 fast 峰值约 4,000 QPS）；生产按真实峰值调整，绝不删除限流。
+    check-per-minute: ${ORGAUTH_RATE_LIMIT_CHECK_PER_MINUTE:600000}
+    # ADR-018 §4：authz 实例数。实际阈值 = 上面的每节点值 × node-count。
+    # 单节点保持 1；扩缩容后必须同步改这里并滚动重启。
+    node-count: ${ORGAUTH_RATE_LIMIT_NODE_COUNT:1}
+  admin:
+    auth:
+      mode: ${ORGAUTH_ADMIN_AUTH_MODE:dev}
+      token-secret: ${ORGAUTH_ADMIN_TOKEN_SECRET:}
+      gateway-secret: ${ORGAUTH_GATEWAY_SECRET:}
+      local-username: ${ORGAUTH_LOCAL_ADMIN_USERNAME:}
+      local-password: ${ORGAUTH_LOCAL_ADMIN_PASSWORD:}
+      local-tenant: ${ORGAUTH_LOCAL_ADMIN_TENANT:}
+      local-party: ${ORGAUTH_LOCAL_ADMIN_PARTY:}
+      local-role: ${ORGAUTH_LOCAL_ADMIN_ROLE:platform_admin}
+      token-ttl-seconds: ${ORGAUTH_ADMIN_TOKEN_TTL:1800}
+      # 管理员代看（Act as）：关闭后前端不显示入口、后端完全忽略 X-Act-As。
+      act-as-enabled: ${ORGAUTH_ACT_AS_ENABLED:true}
+      demo-login-enabled: ${ORGAUTH_ADMIN_AUTH_DEMO_LOGIN_ENABLED:false}
+      check-require-api-key: ${ORGAUTH_CHECK_REQUIRE_API_KEY:false}
+      check-api-key: ${ORGAUTH_CHECK_API_KEY:}
+      # API Key 的归属名 → authz_decision_log.client_id；留空则写 NULL（未登记调用方）。
+      # 禁止填 SANDBOX（该值专属控制台沙箱）。
+      check-api-key-name: ${ORGAUTH_CHECK_API_KEY_NAME:}
+  id:
+    # ADR-018：多节点部署必须给每个实例不同的 worker-id（0..31），否则雪花 ID 会撞。
+    # 例：ORGAUTH_ID_WORKER_ID=4 / 5；datacenter-id 同一机房保持一致。
+    worker-id: ${ORGAUTH_ID_WORKER_ID:4}
+    datacenter-id: ${ORGAUTH_ID_DATACENTER_ID:1}
+  authz:
+    snapshot:
+      # TD-007 阶段 3：只积累快照，不切 /check 读路径；可用环境变量关闭
+      consumer-enabled: ${ORGAUTH_AUTHZ_SNAPSHOT_CONSUMER:true}
+      batch-size: ${ORGAUTH_AUTHZ_SNAPSHOT_BATCH:100}
+    # ADR-018 §3：决策日志异步批量写。队列满自动降级同步写；停机 flush。
+    # 需要"零丢失、可接受 /check 尾延迟"的部署可设 async-enabled=false 回退同步写。
+    #
+    # v1.5 性能修复（2026-11-17 实测 32 线程 fast：5,073 → 2,545 QPS，几乎每次 queue-full）：
+    #   旧值 batch-size=100 × flush-interval=200ms ⇒ 落库上限仅 500 条/秒，队列 2 秒即满。
+    #   新值 batch-size=500 × flush-interval=50ms + 单周期循环排空 ⇒ 理论上限 ≥ 10,000 条/秒。
+    # 队列内存：单条约 2.3KB（payload 实测均值 606B + 对象固定开销 1KB），
+    #   32,768 条 ≈ 72MB，再由 max-retained-bytes=64MB 兜底；超限同样降级同步写（不丢）。
+    decision-log:
+      async-enabled: ${ORGAUTH_DECISION_LOG_ASYNC:true}
+      queue-capacity: ${ORGAUTH_DECISION_LOG_QUEUE_CAPACITY:32768}
+      batch-size: ${ORGAUTH_DECISION_LOG_BATCH_SIZE:500}
+      flush-interval-ms: ${ORGAUTH_DECISION_LOG_FLUSH_INTERVAL_MS:50}
+      max-retained-bytes: ${ORGAUTH_DECISION_LOG_MAX_RETAINED_BYTES:67108864}
+      # 降级 WARN 限流：每 10s 最多一条，带累计降级次数（逐条打印会自己变成瓶颈）。
+      warn-interval-ms: ${ORGAUTH_DECISION_LOG_WARN_INTERVAL_MS:10000}
+      # 落库并行度：单线程写一批在 32 线程负载下要 100–250ms（单线程上限约 2,500 条/秒，
+      # 低于 5,000 QPS 的产出），4 个写线程把上限抬到万级。设为 1 即退回单线程串行。
+      flush-threads: ${ORGAUTH_DECISION_LOG_FLUSH_THREADS:4}
+      # 单条 INSERT 语句的行数：一个 flush（batch-size=500）仍是一个事务一次提交，
+      # 但拆成 5 条 100 行的 batchUpdate。实测：单条 500 行语句在 32 线程读负载下
+      # 250–315ms，5×100 行约 175ms 且可并行；按库可调。
+      write-chunk-size: ${ORGAUTH_DECISION_LOG_WRITE_CHUNK_SIZE:100}
+      # 周期统计（降级次数/丢失次数/flush 平均耗时）默认 60s 一条 INFO。
+      stats-log-interval-ms: ${ORGAUTH_DECISION_LOG_STATS_LOG_INTERVAL_MS:60000}
+      shutdown-timeout-ms: ${ORGAUTH_DECISION_LOG_SHUTDOWN_TIMEOUT_MS:5000}
+  # TD-007 阶段 4 回填：assign/org 的内部快照 API
+  assign:
+    base-url: ${ORGAUTH_ASSIGN_BASE_URL:http://127.0.0.1:18083}
+  org:
+    base-url: ${ORGAUTH_ORG_BASE_URL:http://127.0.0.1:18081}
+  tenant:
+    rls:
+      enabled: true
+      fail-fast: true
+  temporal:
+    tables:
+      role_permission:
+        immutable-columns: [tenant_id, role_id, permission_id]
+        system-only-columns: []
+      role_scope_policy:
+        immutable-columns: [tenant_id, role_id, policy_id, permission_id]
+        system-only-columns: []
+      role_assignment:
+        immutable-columns: [tenant_id, role_id, carrier_type, carrier_id]
+        system-only-columns: []
+
+  # ADR-020：试用授权。默认关闭 = 与未引入 license 时完全一致（零 bean / 零 filter / 零 IO）。
+  # 开启后 fail-closed：缺失/篡改/超宽限 → 只读或拒绝服务，绝不“失败即放行”。
+  license:
+    enabled: ${ORGAUTH_LICENSE_ENABLED:false}
+    file: ${ORGAUTH_LICENSE_FILE:./license.json}
+    public-key: ${ORGAUTH_LICENSE_PUBLIC_KEY:}
+    public-key-path: ${ORGAUTH_LICENSE_PUBLIC_KEY_PATH:}
+    product-id: ${ORGAUTH_LICENSE_PRODUCT_ID:ORGAUTH}
+    grace-days: ${ORGAUTH_LICENSE_GRACE_DAYS:7}
+    state-dir: ${ORGAUTH_LICENSE_STATE_DIR:${user.home}/.orgauth/license}
+    audit-tenant: ${ORGAUTH_LICENSE_AUDIT_TENANT:T-SYSTEM}
+    session-ttl-seconds: ${ORGAUTH_LICENSE_SESSION_TTL:1800}
+
+logging:
+  level:
+    com.orgauth: INFO
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level [%X{trace_id}] %logger{36} - %msg%n"

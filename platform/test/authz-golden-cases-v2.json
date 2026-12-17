@@ -1,0 +1,958 @@
+{
+  "suite": "orgauth-authz-golden-cases-v2",
+  "version": "2.0.0",
+  "status": "ALIGNED-TO-CODE-2026-11-13",
+  "purpose": "契约 v2.0 §2/§3/§5 回归基准：任职会话解析 + 维度解析 + 响应举证字段。以 AuthorizationAppService / SessionResolutionService 的实际分支为唯一真相，由 AuthorizationGoldenCasesV2Test 参数化回放。",
+  "aligned_against": [
+    "SessionResolutionService.resolveSubject() 的 1005/1006 分支",
+    "SessionResolutionService.resolveDimension() 的 0/1/≥2 维与 1007/1008 分支",
+    "AuthorizationAppService.checkAt() 的 subject_context / dimension / decision_path 回填",
+    "AuthorizationAppService.restrictToDimension() 的跨维度边界（不取宽）"
+  ],
+  "test_binding": {
+    "test_class": "platform/backend/orgauth-authz/src/test/java/com/orgauth/authz/app/AuthorizationGoldenCasesV2Test.java",
+    "driver": "参数化：逐条构造 CheckDtos.Request → 按 resolution 桩驱动 AuthzSessionMapper / AuthzQueryMapper → 断言 decision/reason 或 BizException 错误码 + HTTP + data + 响应举证字段",
+    "session_driver": "resolution.valid_assignments / resolution.assignment_history / resolution.dimensions：声明 mapper 在该请求下会返回哪些行；expand 自 fixture.assignments / fixture.dimensions",
+    "grant_driver": "resolution.grants：声明 selectGrantsByAssignment 会返回哪些授权行；expand 自 fixture.grants，是否参与判定由产品代码的 restrictToDimension() 决定",
+    "org_path_driver": "fixture.org_paths[view_id][org_unit_id]：null 表示该视图下组织不存在，用于驱动 ORG_TREE_UNRESOLVED"
+  },
+  "source_refs": {
+    "contract": "OrgAuth_Architecture_Design_v1.3.md §6.1 + 契约 v2.0 §2/§3/§5",
+    "error_codes": "orgauth-common AuthzErrorCode：TS-AUTHZ-1005/1006/1007/1008"
+  },
+  "fixture": {
+    "tenants": [
+      "T001"
+    ],
+    "assignments": {
+      "ASG-PRIMARY": {
+        "party_id": "P-001",
+        "legal_entity_id": "LE-A",
+        "org_unit_id": "OU-SALES-EAST",
+        "version_no": 1,
+        "valid_from": "2024-01-01",
+        "valid_to": "2027-12-31",
+        "transaction_from": "2024-01-01",
+        "transaction_to": "2027-12-31"
+      },
+      "ASG-PARTTIME": {
+        "party_id": "P-001",
+        "legal_entity_id": "LE-B",
+        "org_unit_id": "OU-SALES-WEST",
+        "version_no": 2,
+        "valid_from": "2024-01-01",
+        "valid_to": "2027-12-31",
+        "transaction_from": "2024-01-01",
+        "transaction_to": "2027-12-31"
+      },
+      "ASG-OTHER": {
+        "party_id": "P-002",
+        "legal_entity_id": "LE-A",
+        "org_unit_id": "OU-FIN",
+        "version_no": 1,
+        "valid_from": "2024-01-01",
+        "valid_to": "2027-12-31",
+        "transaction_from": "2024-01-01",
+        "transaction_to": "2027-12-31"
+      },
+      "ASG-OLD": {
+        "party_id": "P-001",
+        "legal_entity_id": "LE-A",
+        "org_unit_id": "OU-SALES-EAST",
+        "version_no": 1,
+        "valid_from": "2024-01-01",
+        "valid_to": "2026-06-30",
+        "transaction_from": "2024-01-01",
+        "transaction_to": "2027-12-31"
+      }
+    },
+    "dimensions": {
+      "ORG": {
+        "view_id": "V_ORG",
+        "is_active": true
+      },
+      "LEGAL_ENTITY": {
+        "view_id": "V_LE",
+        "is_active": true
+      },
+      "LEGAL_ENTITY_DISABLED": {
+        "view_id": "V_LE",
+        "is_active": false
+      },
+      "D1": {
+        "view_id": "VIEW-1",
+        "is_active": true
+      },
+      "D2": {
+        "view_id": "VIEW-2",
+        "is_active": true
+      }
+    },
+    "grants": {
+      "G-ORDER-READ": {
+        "role_code": "R_ORDER_READ",
+        "scope_type": "GLOBAL",
+        "scope_rule_type": "ALL",
+        "scope_rule_value": null,
+        "view_id": null
+      },
+      "G-LE-READ": {
+        "role_code": "R_LE_READ",
+        "scope_type": "ORG",
+        "scope_rule_type": "ORG_TREE",
+        "scope_rule_value": {
+          "org_unit_id": "OU-GROUP"
+        },
+        "view_id": "V_LE"
+      },
+      "G-D1-ALL": {
+        "role_code": "R_D1",
+        "scope_type": "GLOBAL",
+        "scope_rule_type": "ALL",
+        "scope_rule_value": null,
+        "view_id": "VIEW-1"
+      },
+      "G-D2-ORG": {
+        "role_code": "R_D2",
+        "scope_type": "ORG",
+        "scope_rule_type": "ORG_TREE",
+        "scope_rule_value": {
+          "org_unit_id": "OU-GROUP"
+        },
+        "view_id": "VIEW-2"
+      }
+    },
+    "org_paths": {
+      "V_LE": {
+        "OU-GROUP": "OU-GROUP"
+      },
+      "VIEW-1": {
+        "OU-GROUP": "OU-GROUP"
+      },
+      "VIEW-2": {
+        "OU-GROUP": null
+      }
+    }
+  },
+  "cases": [
+    {
+      "case_id": "TS-AUTHZ-V2-001",
+      "title": "0 条有效任职且未指定：400 TS-AUTHZ-1005，resolution=NONE，不做任何判定",
+      "focus": "契约 v2.0 §2：0 条与 ≥2 条同为 1005，但 resolution 必须可判定；禁止回落主职。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-001",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": null
+      },
+      "resolution": {
+        "valid_assignments": [],
+        "assignment_history": {},
+        "dimensions": [],
+        "grants": []
+      },
+      "expected": {
+        "error_code": "TS-AUTHZ-1005",
+        "http_status": 400,
+        "data": {
+          "resolution": "NONE",
+          "candidate_count": 0,
+          "candidate_assignment_ids": []
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-002",
+      "title": "恰好 1 条有效任职且未指定：自动解析并回带 subject_context",
+      "focus": "契约 v2.0 §2：唯一任职是唯一允许的自动回落；响应必须给出以哪个任职判的。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-002",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": null
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-PRIMARY"
+        ],
+        "assignment_history": {},
+        "dimensions": [],
+        "grants": [
+          "G-ORDER-READ"
+        ]
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "reason_prefix": "Role:",
+        "dimension": "default",
+        "decision_path": "FAST",
+        "subject_context": {
+          "assignment_id": "ASG-PRIMARY",
+          "legal_entity_id": "LE-A",
+          "org_unit_id": "OU-SALES-EAST"
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-003",
+      "title": "≥2 条有效任职且未指定：400 TS-AUTHZ-1005，resolution=MULTIPLE，不取主任职/不取并集",
+      "focus": "契约 v2.0 §2：多条任职必须显式指定；candidate_assignment_ids 供调用方补参数。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-003",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": null
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-PRIMARY",
+          "ASG-PARTTIME"
+        ],
+        "assignment_history": {},
+        "dimensions": [],
+        "grants": []
+      },
+      "expected": {
+        "error_code": "TS-AUTHZ-1005",
+        "http_status": 400,
+        "data": {
+          "resolution": "MULTIPLE",
+          "candidate_count": 2,
+          "candidate_assignment_ids": [
+            "ASG-PRIMARY",
+            "ASG-PARTTIME"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-004",
+      "title": "≥2 条任职但显式指定有效的一条：采用指定任职，判定只读它",
+      "focus": "契约 v2.0 §2：显式指定时不再按 party 拉候选；subject_context 必须是指定任职。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": "ASG-PARTTIME"
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-004",
+        "context_attributes": {
+          "org_id": "OU-SALES-WEST"
+        }
+      },
+      "context": {
+        "as_of": "2026-11-01",
+        "as_known_at": null,
+        "dimension": null
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-PRIMARY",
+          "ASG-PARTTIME"
+        ],
+        "assignment_history": {
+          "ASG-PARTTIME": [
+            "ASG-PARTTIME"
+          ]
+        },
+        "dimensions": [],
+        "grants": [
+          "G-ORDER-READ"
+        ]
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "reason_prefix": "Role:",
+        "dimension": "default",
+        "decision_path": "TEMPORAL",
+        "subject_context": {
+          "assignment_id": "ASG-PARTTIME",
+          "legal_entity_id": "LE-B",
+          "org_unit_id": "OU-SALES-WEST"
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-005",
+      "title": "显式任职不存在：403 TS-AUTHZ-1006，resolution=NOT_FOUND",
+      "focus": "契约 v2.0 §2：显式任职先校验存在性；不暴露他人任职信息。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": "ASG-UNKNOWN"
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-005",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": null
+      },
+      "resolution": {
+        "valid_assignments": [],
+        "assignment_history": {
+          "ASG-UNKNOWN": []
+        },
+        "dimensions": [],
+        "grants": []
+      },
+      "expected": {
+        "error_code": "TS-AUTHZ-1006",
+        "http_status": 403,
+        "data": {
+          "acting_assignment_id": "ASG-UNKNOWN",
+          "resolution": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-006",
+      "title": "显式任职不属于本人：403 TS-AUTHZ-1006，resolution=NOT_OWNED",
+      "focus": "契约 v2.0 §2：归属校验先于时点校验；不返回该任职属于谁。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": "ASG-OTHER"
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-006",
+        "context_attributes": {
+          "org_id": "OU-FIN"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": null
+      },
+      "resolution": {
+        "valid_assignments": [],
+        "assignment_history": {
+          "ASG-OTHER": [
+            "ASG-OTHER"
+          ]
+        },
+        "dimensions": [],
+        "grants": []
+      },
+      "expected": {
+        "error_code": "TS-AUTHZ-1006",
+        "http_status": 403,
+        "data": {
+          "acting_assignment_id": "ASG-OTHER",
+          "resolution": "NOT_OWNED"
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-007",
+      "title": "显式任职在请求时点不在职：403 TS-AUTHZ-1006，resolution=NOT_ACTIVE",
+      "focus": "契约 v2.0 §2：任职有效性按 as_of/as_known_at 双轴判定，指定了也不能绕过。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": "ASG-OLD"
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-007",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": "2026-11-01",
+        "as_known_at": null,
+        "dimension": null
+      },
+      "resolution": {
+        "valid_assignments": [],
+        "assignment_history": {
+          "ASG-OLD": [
+            "ASG-OLD"
+          ]
+        },
+        "dimensions": [],
+        "grants": []
+      },
+      "expected": {
+        "error_code": "TS-AUTHZ-1006",
+        "http_status": 403,
+        "data": {
+          "acting_assignment_id": "ASG-OLD",
+          "resolution": "NOT_ACTIVE"
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-008",
+      "title": "0 维且未传 dimension：隐式 default，响应回显实际生效值",
+      "focus": "契约 v2.0 §3：0 维是存量兜底，不是主维度；dimension 回显 default 而非 null。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-008",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": null
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-PRIMARY"
+        ],
+        "assignment_history": {},
+        "dimensions": [],
+        "grants": [
+          "G-ORDER-READ"
+        ]
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "reason_prefix": "Role:",
+        "dimension": "default",
+        "decision_path": "FAST",
+        "subject_context": {
+          "assignment_id": "ASG-PRIMARY",
+          "legal_entity_id": "LE-A",
+          "org_unit_id": "OU-SALES-EAST"
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-009",
+      "title": "0 维且显式传 default（保留字）：400 TS-AUTHZ-1008，不得按字符串特判放行",
+      "focus": "返工 R1：请求传了 dimension 必须命中 is_active=true 且 view_id 非空的维度；default 是保留字、不落库、不参与授权。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-009",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": "default"
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-PRIMARY"
+        ],
+        "assignment_history": {},
+        "dimensions": [],
+        "grants": [
+          "G-ORDER-READ"
+        ]
+      },
+      "expected": {
+        "error_code": "TS-AUTHZ-1008",
+        "http_status": 400,
+        "data": {
+          "dimension": "default"
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-010",
+      "title": "0 维但显式传其他维度：400 TS-AUTHZ-1008，不先按 default 算",
+      "focus": "返工 R1：default 是保留字、不落库；请求传了 dimension 必须命中启用的已绑视图维度，否则 1008。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-010",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": "ORG"
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-PRIMARY"
+        ],
+        "assignment_history": {},
+        "dimensions": [],
+        "grants": []
+      },
+      "expected": {
+        "error_code": "TS-AUTHZ-1008",
+        "http_status": 400,
+        "data": {
+          "dimension": "ORG"
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-011",
+      "title": "1 维且未传 dimension：采用该唯一维度并回显",
+      "focus": "契约 v2.0 §3：N=1 是唯一允许的维度自动回落。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-011",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": null
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-PRIMARY"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "ORG"
+        ],
+        "grants": [
+          "G-ORDER-READ"
+        ]
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "reason_prefix": "Role:",
+        "dimension": "ORG",
+        "decision_path": "FAST",
+        "subject_context": {
+          "assignment_id": "ASG-PRIMARY",
+          "legal_entity_id": "LE-A",
+          "org_unit_id": "OU-SALES-EAST"
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-012",
+      "title": "1 维且传对 dimension：采用并回显声明维度",
+      "focus": "契约 v2.0 §3：显式值与唯一启用维度一致时直接采用。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-012",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": "ORG"
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-PRIMARY"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "ORG"
+        ],
+        "grants": [
+          "G-ORDER-READ"
+        ]
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "reason_prefix": "Role:",
+        "dimension": "ORG",
+        "decision_path": "FAST",
+        "subject_context": {
+          "assignment_id": "ASG-PRIMARY",
+          "legal_entity_id": "LE-A",
+          "org_unit_id": "OU-SALES-EAST"
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-013",
+      "title": "1 维且传错 dimension：400 TS-AUTHZ-1008，不回落唯一维度",
+      "focus": "契约 v2.0 §3：显式传了错的维度时绝不能悄悄改用唯一维度。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-013",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": "LEGAL_ENTITY"
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-PRIMARY"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "ORG"
+        ],
+        "grants": []
+      },
+      "expected": {
+        "error_code": "TS-AUTHZ-1008",
+        "http_status": 400,
+        "data": {
+          "dimension": "LEGAL_ENTITY"
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-014",
+      "title": "≥2 维且未传 dimension：400 TS-AUTHZ-1007，data 列出全部启用维度",
+      "focus": "契约 v2.0 §3：多维度租户必须显式选择，禁止回落任一维度。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-014",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": null
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-PRIMARY"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "LEGAL_ENTITY",
+          "ORG"
+        ],
+        "grants": []
+      },
+      "expected": {
+        "error_code": "TS-AUTHZ-1007",
+        "http_status": 400,
+        "data": {
+          "enabled_dimensions": [
+            "LEGAL_ENTITY",
+            "ORG"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-015",
+      "title": "≥2 维且传对 dimension：只采用声明维度并回显",
+      "focus": "契约 v2.0 §3 + §4-S3：显式维度决定本次只读哪条 scope_policy 视图。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-015",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": "LEGAL_ENTITY"
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-PRIMARY"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "LEGAL_ENTITY",
+          "ORG"
+        ],
+        "grants": [
+          "G-LE-READ"
+        ]
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "reason_prefix": "Role:",
+        "dimension": "LEGAL_ENTITY",
+        "decision_path": "FAST",
+        "subject_context": {
+          "assignment_id": "ASG-PRIMARY",
+          "legal_entity_id": "LE-A",
+          "org_unit_id": "OU-SALES-EAST"
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-016",
+      "title": "≥2 维且传错 dimension：400 TS-AUTHZ-1008，不回落到任一启用维度",
+      "focus": "契约 v2.0 §3：显式维度未知时直接 1008，不猜。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-016",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": "BUDGET"
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-PRIMARY"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "LEGAL_ENTITY",
+          "ORG"
+        ],
+        "grants": []
+      },
+      "expected": {
+        "error_code": "TS-AUTHZ-1008",
+        "http_status": 400,
+        "data": {
+          "dimension": "BUDGET"
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-017",
+      "title": "维度停用：编码存在但 400 TS-AUTHZ-1008，且不参与 0/1 维计数",
+      "focus": "契约 v2.0 §3：停用行即使被查出来也不得进入启用集合，更不能被采用。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-017",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": "LEGAL_ENTITY"
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-PRIMARY"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "ORG",
+          "LEGAL_ENTITY_DISABLED"
+        ],
+        "grants": []
+      },
+      "expected": {
+        "error_code": "TS-AUTHZ-1008",
+        "http_status": 400,
+        "data": {
+          "dimension": "LEGAL_ENTITY"
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-018",
+      "title": "跨维度不取宽（D1）：同一主体以 D1 提问 → ALLOW，只回带 D1",
+      "focus": "契约 v2.0 §4-S3：D1 视图内的 ALL 只属于 D1，不能把 D2 的结果算进来。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-018",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": "D1"
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-PRIMARY"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "D1",
+          "D2"
+        ],
+        "grants": [
+          "G-D1-ALL",
+          "G-D2-ORG"
+        ]
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "reason_prefix": "Role:",
+        "dimension": "D1",
+        "decision_path": "FAST",
+        "subject_context": {
+          "assignment_id": "ASG-PRIMARY",
+          "legal_entity_id": "LE-A",
+          "org_unit_id": "OU-SALES-EAST"
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V2-019",
+      "title": "跨维度不取宽（D2）：同一主体以 D2 提问 → DENY，D1 的 ALL 不得使 D2 变宽",
+      "focus": "契约 v2.0 §4-S3：restrictToDimension 在范围解释前裁剪；D2 只看到自己的 ORG_TREE 行。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V2-019",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": "D2"
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-PRIMARY"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "D1",
+          "D2"
+        ],
+        "grants": [
+          "G-D1-ALL",
+          "G-D2-ORG"
+        ]
+      },
+      "expected": {
+        "decision": "DENY",
+        "reason_prefix": "ORG_TREE_UNRESOLVED",
+        "dimension": "D2",
+        "decision_path": "FAST",
+        "subject_context": {
+          "assignment_id": "ASG-PRIMARY",
+          "legal_entity_id": "LE-A",
+          "org_unit_id": "OU-SALES-EAST"
+        }
+      }
+    }
+  ]
+}

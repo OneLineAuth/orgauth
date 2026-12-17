@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!--
+      OrgAuth ISV 插件模板：独立 Maven 工程，不继承平台父 POM。
+
+      编译/运行期只依赖 orgauth-spi（provided）：SPI 接口由平台父 ClassLoader 提供，
+      不打进插件 jar；插件不得依赖 orgauth-core / authz / org / assign 等平台实现包。
+      JUnit 仅为 test scope，用于跑本工程单测，不会进入插件 jar。
+    -->
+    <groupId>com.example.orgauth</groupId>
+    <artifactId>plugin-template</artifactId>
+    <version>1.0.0</version>
+    <packaging>jar</packaging>
+    <name>plugin-template</name>
+    <description>OrgAuth ISV plugin template</description>
+
+    <properties>
+        <maven.compiler.release>17</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+        <orgauth.spi.version>1.0.0-SNAPSHOT</orgauth.spi.version>
+    </properties>
+
+    <dependencies>
+        <!-- 唯一的编译/运行期依赖：平台 SPI 契约 -->
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-spi</artifactId>
+            <version>${orgauth.spi.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- test scope：单测，不会打进 plugin.jar -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>5.10.2</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <!-- 产物固定叫 plugin.jar：与 plugins/<plugin-id>/plugin.jar 约定一致 -->
+        <finalName>plugin</finalName>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.11.0</version>
+                <configuration>
+                    <release>17</release>
+                    <parameters>true</parameters>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.5</version>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.3.0</version>
+            </plugin>
+        </plugins>
+    </build>
+</project>

@@ -1,0 +1,11 @@
+{
+  "id": "demo-plugin",
+  "version": "1.0.0",
+  "spiContract": "1.0",
+  "vendor": "OrgAuth Demo ISV",
+  "description": "按部门编码前缀（dept_code）收窄可见组织：匹配时只返回资源所属组织，不匹配时返回空集；未提供 dept_code 时不参与。",
+  "enabled": true,
+  "implementations": [
+    "com.example.orgauth.demo.DeptPrefixScopeResolver"
+  ]
+}

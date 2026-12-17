@@ -1,0 +1,1 @@
+# L3 外挂补丁包占位。放 SPI 实现 jar + extension.yaml，不放内核源码、不放 Flyway 脚本。

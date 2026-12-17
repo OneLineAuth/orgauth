@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.orgauth</groupId>
+        <artifactId>orgauth-backend-parent</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>orgauth-contract</artifactId>
+    <name>orgauth-contract</name>
+    <description>服务间契约：DTO / 事件。纯数据，无框架实现</description>
+
+    <!--
+      为什么 DTO 放在 contract 而不是各服务的 api 包：
+      1) 规范 §3 R1/R5 要求 spi 接口的入参出参使用 contract 里的 DTO，拆分微服务时可直接复用；
+      2) ArchUnit A7 禁止 api 层依赖 domain，若 DTO 放在 api 包，app 层返回它就会让 app→api 反向依赖。
+         放进 contract 后，api/app 都只依赖 contract，规则天然成立。
+      因此 contract 刻意只依赖 Bean Validation API，不引入 spring-web / mybatis。
+    -->
+    <dependencies>
+        <dependency>
+            <groupId>jakarta.validation</groupId>
+            <artifactId>jakarta.validation-api</artifactId>
+        </dependency>
+    </dependencies>
+</project>

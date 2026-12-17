@@ -1,0 +1,120 @@
+/**
+ * 统一状态规范（加载 / 空 / 错误 / 无权限 / 历史只读）
+ *
+ * 这一层存在的意义：避免每个页面自己写一套"暂无数据"。
+ * 五态优先级固定为：
+ *   无权限 > 错误 > 加载（骨架） > 空 > 正常
+ * 因为"没权限"和"没数据"长得一样，是产品里最容易被误会的地方。
+ */
+@use './variables.scss' as v;
+
+.state-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: v.$space-2;
+  padding: 48px v.$space-6;
+  text-align: center;
+  color: v.$c-text-secondary;
+}
+
+.state-block__title {
+  font-size: v.$fs-md;
+  font-weight: 500;
+  color: v.$c-text;
+}
+
+.state-block__desc {
+  font-size: v.$fs-sm;
+  max-width: 420px;
+  line-height: 1.6;
+}
+
+.state-block__code {
+  margin-top: v.$space-1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: v.$fs-xs;
+  color: v.$c-text-disabled;
+  user-select: all;
+}
+
+.state-block--empty .state-block__title {
+  color: v.$c-text-secondary;
+}
+
+.state-block--error {
+  .state-block__title {
+    color: v.$c-block;
+  }
+  background: v.$c-block-bg;
+  border: 1px solid v.$c-block-border;
+  border-radius: v.$radius-lg;
+}
+
+.state-block--denied {
+  .state-block__title {
+    color: v.$c-warn;
+  }
+  background: v.$c-warn-bg;
+  border: 1px solid v.$c-warn-border;
+  border-radius: v.$radius-lg;
+}
+
+/* 骨架屏：统一闪光动画，避免各处自定义 keyframes */
+.skeleton-shimmer {
+  background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 37%, #f1f5f9 63%);
+  background-size: 400% 100%;
+  animation: orgauth-shimmer 1.4s ease infinite;
+}
+
+@keyframes orgauth-shimmer {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0 50%;
+  }
+}
+
+/* 历史只读：可交互元素统一视觉降级（不清除 DOM，因为还需要 tooltip 解释原因） */
+.is-readonly {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* 只读提示小标签 */
+.readonly-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  font-size: v.$fs-xs;
+  border-radius: 999px;
+  background: v.$c-warn-bg;
+  color: v.$c-warn;
+  border: 1px solid v.$c-warn-border;
+}
+
+/*
+ * 历史时点标注（2026-11-19）：
+ * 页面凡是"看到的是哪一天的数据"会让人误解的地方，统一用这个样式标注，
+ * 让时点像面包屑一样常驻可见，而不是只藏在顶部时光机里。
+ */
+.time-point--history {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  font-size: v.$fs-xs;
+  border-radius: 4px;
+  background: v.$c-warn-bg;
+  color: v.$c-warn;
+  border: 1px dashed v.$c-warn-border;
+}
+
+/* 页头补充说明：解释"哪些数据随时点变、哪些不变"，避免用户误判 */
+.page__desc-hint {
+  font-size: v.$fs-xs;
+  color: v.$c-text-secondary;
+}

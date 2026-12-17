@@ -1,0 +1,24 @@
+[Unit]
+Description=OrgAuth assign service (orgauth-assign)
+Documentation=file:///opt/orgauth/deploy/README.md
+After=network-online.target
+Wants=network-online.target
+# org 的变更执行会调用本服务。需要严格启动顺序时，在 orgauth-org.service 内加：
+#   After=orgauth-assign.service
+
+[Service]
+Type=simple
+User=orgauth
+Group=orgauth
+WorkingDirectory=/opt/orgauth
+EnvironmentFile=/etc/orgauth/orgauth.env
+ExecStart=/usr/bin/java $JAVA_OPTS -jar /opt/orgauth/app/orgauth-assign.jar
+Restart=always
+RestartSec=5
+TimeoutStartSec=180
+TimeoutStopSec=30
+LimitNOFILE=65535
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  角色影响预览（只读）：只读 orgauth_authz 自有快照/关系表，不跨 schema。
+
+  口径约定：
+  1) 热行 = transaction_to = 'infinity' AND valid_to = 'infinity'；
+  2) 每个语句都带 tenant_id，租户隔离不依赖上层；
+  3) 本 mapper 只允许 SELECT，不写库。
+
+  快照能力边界：
+  - assigned_person_count 只能解析 ASSIGNMENT 载体（authz_assignment_snapshot 有 party_id）；
+  - ORG_MEMBERSHIP 载体没有成员快照，无法解析 party_id，服务层会把该指标置 null 并写 limitations；
+  - 孤儿策略复用现有逻辑：ORG_TREE 锚点在 authz_org_path_snapshot 当前热行中不存在。
+-->
+<mapper namespace="com.orgauth.authz.infra.RoleImpactMapper">
+
+    <!-- 已解析的 ASSIGNMENT 载体人数：role_assignment 热行 JOIN 任职快照热行，取 party_id 后 DISTINCT。 -->
+    <select id="countAssignedPersons" resultType="long">
+        SELECT count(DISTINCT a.party_id)
+        FROM orgauth_authz.role_assignment ra
+        JOIN orgauth_authz.authz_assignment_snapshot a
+          ON a.tenant_id      = ra.tenant_id
+         AND a.assignment_id  = ra.carrier_id
+         AND a.transaction_to = 'infinity'::timestamptz
+         AND a.valid_to       = 'infinity'::timestamptz
+        WHERE ra.tenant_id      = #{tenantId}
+          AND ra.role_id        = #{roleId}
+          AND ra.carrier_type   = 'ASSIGNMENT'
+          AND ra.transaction_to = 'infinity'::timestamptz
+          AND ra.valid_to       = 'infinity'::timestamptz
+    </select>
+
+    <!-- ORG_MEMBERSHIP 载体条数：没有成员快照，无法取 party_id，用于决定指标是否置 null。 -->
+    <select id="countHotMembershipCarriers" resultType="long">
+        SELECT count(1)
+        FROM orgauth_authz.role_assignment ra
+        WHERE ra.tenant_id      = #{tenantId}
+          AND ra.role_id        = #{roleId}
+          AND ra.carrier_type   = 'ORG_MEMBERSHIP'
+          AND ra.transaction_to = 'infinity'::timestamptz
+          AND ra.valid_to       = 'infinity'::timestamptz
+    </select>
+
+    <!-- ASSIGNMENT 载体在快照中缺失的条数：存在则人数指标不完整。 -->
+    <select id="countUnresolvedAssignedCarriers" resultType="long">
+        SELECT count(1)
+        FROM orgauth_authz.role_assignment ra
+        WHERE ra.tenant_id      = #{tenantId}
+          AND ra.role_id        = #{roleId}
+          AND ra.carrier_type   = 'ASSIGNMENT'
+          AND ra.transaction_to = 'infinity'::timestamptz
+          AND ra.valid_to       = 'infinity'::timestamptz
+          AND NOT EXISTS (
+              SELECT 1
+              FROM orgauth_authz.authz_assignment_snapshot a
+              WHERE a.tenant_id      = ra.tenant_id
+                AND a.assignment_id  = ra.carrier_id
+                AND a.transaction_to = 'infinity'::timestamptz
+                AND a.valid_to       = 'infinity'::timestamptz
+          )
+    </select>
+
+    <!--
+      ORG_TREE 策略覆盖节点数合计：
+      先按 policy_id 去重（同一策略可能被多个权限引用），再用 ltree 子树展开，
+      按策略统计 DISTINCT 节点后求和。
+    -->
+    <select id="countScopeOrgNodes" resultType="long">
+        SELECT COALESCE(sum(policy_nodes.node_count), 0)
+        FROM (
+            SELECT p.policy_id,
+                   count(DISTINCT h.child_id) AS node_count
+            FROM (
+                SELECT DISTINCT sp.policy_id,
+                       sp.view_id,
+                       sp.scope_rule_value ->> 'org_unit_id' AS anchor_org_id
+                FROM orgauth_authz.role_scope_policy rsp
+                JOIN orgauth_authz.scope_policy sp
+                  ON sp.policy_id  = rsp.policy_id
+                 AND sp.tenant_id  = rsp.tenant_id
+                WHERE rsp.tenant_id      = #{tenantId}
+                  AND rsp.role_id        = #{roleId}
+                  AND rsp.transaction_to = 'infinity'::timestamptz
+                  AND rsp.valid_to       = 'infinity'::timestamptz
+                  AND sp.scope_rule_type = 'ORG_TREE'
+            ) p
+            JOIN orgauth_authz.authz_org_path_snapshot anchor
+              ON anchor.tenant_id      = #{tenantId}
+             AND anchor.child_id       = p.anchor_org_id
+             AND anchor.transaction_to = 'infinity'::timestamptz
+             AND anchor.valid_to       = 'infinity'::timestamptz
+             AND (p.view_id IS NULL OR anchor.view_id = p.view_id)
+            JOIN orgauth_authz.authz_org_path_snapshot h
+              ON h.tenant_id      = anchor.tenant_id
+             AND h.view_id        = anchor.view_id
+             AND h.transaction_to = 'infinity'::timestamptz
+             AND h.valid_to       = 'infinity'::timestamptz
+             AND h.path <![CDATA[ <@ ]]> anchor.path
+            GROUP BY p.policy_id
+        ) policy_nodes
+    </select>
+
+    <!-- 当前权限数：role_permission 热行。 -->
+    <select id="countEffectivePermissions" resultType="long">
+        SELECT count(1)
+        FROM orgauth_authz.role_permission rp
+        WHERE rp.tenant_id      = #{tenantId}
+          AND rp.role_id        = #{roleId}
+          AND rp.transaction_to = 'infinity'::timestamptz
+          AND rp.valid_to       = 'infinity'::timestamptz
+    </select>
+
+    <!--
+      孤儿策略条数：复用现有检测逻辑——ORG_TREE 策略锚点不在
+      authz_org_path_snapshot 的当前热行中即视为孤儿；按 policy_id 去重。
+    -->
+    <select id="countOrphanedScopePolicies" resultType="long">
+        SELECT count(1)
+        FROM (
+            SELECT DISTINCT sp.policy_id
+            FROM orgauth_authz.role_scope_policy rsp
+            JOIN orgauth_authz.scope_policy sp
+              ON sp.policy_id = rsp.policy_id
+             AND sp.tenant_id = rsp.tenant_id
+            WHERE rsp.tenant_id      = #{tenantId}
+              AND rsp.role_id        = #{roleId}
+              AND rsp.transaction_to = 'infinity'::timestamptz
+              AND rsp.valid_to       = 'infinity'::timestamptz
+              AND sp.scope_rule_type = 'ORG_TREE'
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM orgauth_authz.authz_org_path_snapshot h
+                  WHERE h.tenant_id      = sp.tenant_id
+                    AND h.child_id       = sp.scope_rule_value ->> 'org_unit_id'
+                    AND h.transaction_to = 'infinity'::timestamptz
+                    AND h.valid_to       = 'infinity'::timestamptz
+              )
+        ) orphaned
+    </select>
+
+</mapper>

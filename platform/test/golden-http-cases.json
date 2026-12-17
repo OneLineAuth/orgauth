@@ -1,0 +1,119 @@
+{
+  "suite": "orgauth-golden-http-v1",
+  "base_url": "http://127.0.0.1:18088",
+  "login": { "username": "admin", "password": "admin" },
+  "act_as": "P-ZHANGWEI",
+  "cases": [
+    {
+      "id": "H1",
+      "name": "普通 ALLOW + 范围",
+      "method": "POST",
+      "path": "/api/v1/check",
+      "body": {
+        "subject": { "party_id": "P-ZHANGWEI", "acting_assignment_id": "ASG-ZW-PLANTA-MANAGER" },
+        "action": "org:read",
+        "resource": { "type": "org", "id": "OC-PLANTA", "context_attributes": { "org_id": "OU-PLANTA" } }
+      },
+      "expect": {
+        "decision": "ALLOW",
+        "reason_prefix": "Role",
+        "row_filters": [{ "field": "org_path", "op": "UNDER", "value": "OU_GROUP.OU_PLANTA" }],
+        "scope_policy_hash_present": true
+      }
+    },
+    {
+      "id": "H2",
+      "name": "普通 DENY",
+      "method": "POST",
+      "path": "/api/v1/check",
+      "body": {
+        "subject": { "party_id": "P-ZHANGWEI", "acting_assignment_id": "ASG-ZW-PLANTA-MANAGER" },
+        "action": "org:delete",
+        "resource": { "type": "org", "id": "OC-PLANTA", "context_attributes": { "org_id": "OU-PLANTA" } }
+      },
+      "expect": { "decision": "DENY", "reason_prefix": "NO_GRANT_IN_DIMENSION", "row_filters": [] }
+    },
+    {
+      "id": "H3",
+      "name": "高风险待审批 + 同参数复用",
+      "method": "POST",
+      "path": "/api/v1/check",
+      "repeat": 2,
+      "body": {
+        "subject": { "party_id": "P-ZHANGWEI", "acting_assignment_id": "ASG-ZW-PLANTA-MANAGER" },
+        "action": "tool:call",
+        "resource": { "type": "tool", "id": "file.delete", "context_attributes": { "org_id": "OU-PLANTA", "to": "a@b.com", "subject": "x" } }
+      },
+      "expect": { "decision": "REQUIRE_APPROVAL", "approval_ticket_present": true, "repeat_same_ticket": true }
+    },
+    {
+      "id": "H4",
+      "name": "字段级 MASKED",
+      "method": "POST",
+      "path": "/api/v1/check",
+      "body": {
+        "subject": { "party_id": "P-ZHANGWEI", "acting_assignment_id": "ASG-ZW-PLANTA-MANAGER" },
+        "action": "org:read",
+        "resource": { "type": "org", "id": "OC-PLANTA", "context_attributes": { "org_id": "OU-PLANTA" } }
+      },
+      "expect": { "decision": "ALLOW", "field_policy_contains": { "field": "name", "access": "MASKED" } }
+    },
+    {
+      "id": "H5",
+      "name": "集合范围",
+      "method": "POST",
+      "path": "/api/v1/check",
+      "body": {
+        "subject": { "party_id": "P-ZHANGWEI", "acting_assignment_id": "ASG-ZW-GROUP-FUEL" },
+        "action": "org:read",
+        "resource": { "type": "org", "id": "OC-GROUP-FUEL", "context_attributes": { "org_id": "OU-GROUP-FUEL" } }
+      },
+      "expect": {
+        "decision": "ALLOW",
+        "row_filters": [{ "field": "org_id", "op": "COLLECTION", "value": "COL-FIRE@1" }],
+        "collection_scope_present": true
+      }
+    },
+    {
+      "id": "H6",
+      "name": "隔离单元",
+      "method": "POST",
+      "path": "/api/v1/check",
+      "body": {
+        "subject": { "party_id": "P-ZHANGWEI", "acting_assignment_id": "ASG-ZW-PLANTA-MANAGER" },
+        "action": "org:read",
+        "resource": { "type": "org", "id": "OC-PLANTB", "context_attributes": { "org_id": "OU-PLANTB" } }
+      },
+      "expect": { "decision": "DENY", "reason_prefix": "ISOLATION_CROSS_UNIT", "row_filters": [] }
+    },
+    {
+      "id": "H7",
+      "act_as": "P-GOLDEN-DELEG",
+      "name": "Agent 代声明（交集）",
+      "method": "POST",
+      "path": "/api/v1/check",
+      "body": {
+        "subject": { "party_id": "P-GOLDEN-DELEG", "agent_id": "P-GOLDEN-AGENT", "on_behalf_of": "P-GOLDEN-DELEG" },
+        "action": "tool:call",
+        "resource": { "type": "tool", "id": "mail.send", "context_attributes": { "org_id": "OU-PLANTA", "to": "alice@company.com", "subject": "演示邮件" } }
+      },
+      "expect": { "decision": "ALLOW", "quota_present": true, "row_filters": [{ "field": "org_path", "op": "UNDER", "value": "OU_GROUP.OU_PLANTA" }] }
+    },
+    {
+      "id": "H8",
+      "name": "配额消费幂等",
+      "method": "POST",
+      "path": "/api/v1/quotas/consume",
+      "repeat": 2,
+      "body": {
+        "request_id": "p08-h8-1",
+        "subject": { "party_id": "P-AI-AGENT" },
+        "action_code": "tool:call",
+        "tool_name": "mail.send",
+        "window_kind": "DAY",
+        "amount": 1
+      },
+      "expect": { "repeat_same": true }
+    }
+  ]
+}

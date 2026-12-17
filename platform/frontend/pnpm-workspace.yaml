@@ -1,0 +1,12 @@
+# pnpm 10+ 默认把依赖的构建脚本当作"需要人工批准"，未批准时 install 直接非零退出
+# （ERR_PNPM_IGNORED_BUILDS）。本项目不依赖这些 postinstall 产物：
+#   esbuild    —— 自 0.16 起用平台可选依赖分发二进制，无需 postinstall
+#   @parcel/watcher —— 可选的文件监听原生模块，CI/构建不用
+#   vue-demi   —— 只需其 ESM 入口，postinstall 仅切换适配文件
+# 因此显式关闭严格模式：构建脚本仍不执行，但不再让 install 失败。
+# 若将来确有依赖必须跑 postinstall，把包名加到 onlyBuiltDependencies 并删掉 strictDepBuilds。
+strictDepBuilds: false
+onlyBuiltDependencies:
+  - esbuild
+  - '@parcel/watcher'
+  - vue-demi

@@ -1,0 +1,353 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  ADR-016 集合型授权对象：持久化 SQL。
+
+  硬约束（写在 SQL 里，而不是只写在注释里）：
+  1) 判定热路径只允许 selectCollectionForCheck + countVisibleSnapshotMembers；
+     成员 id 列表只由 selectSnapshotOrgUnitIds 提供给展开接口。
+  2) 规则求值与隔离冗余只读 authz_org_path_snapshot / authz_org_isolation_snapshot；
+     本文件不出现 orgauth_org. / orgauth_core. 前缀（ADR-013 / TD-007）。
+  3) 快照按 collection_version 不可变：只有 INSERT，没有 UPDATE/DELETE。
+  4) 显式成员变更 = 闭合旧行 + 插新行，不物理删除（ADR-002 / D7）。
+-->
+<mapper namespace="com.orgauth.authz.infra.CollectionMapper">
+
+    <resultMap id="collectionRow" type="com.orgauth.authz.infra.CollectionRow">
+        <result property="collectionId" column="collection_id"/>
+        <result property="collectionCode" column="collection_code"/>
+        <result property="collectionName" column="collection_name"/>
+        <result property="currentVersion" column="current_version"/>
+        <result property="memberCount" column="member_count"/>
+        <result property="active" column="is_active"/>
+        <result property="createdAt" column="created_at"/>
+    </resultMap>
+
+    <resultMap id="ruleRow" type="com.orgauth.authz.infra.CollectionRuleRow">
+        <result property="ruleId" column="rule_id"/>
+        <result property="ruleType" column="rule_type"/>
+        <result property="orgUnitId" column="org_unit_id"/>
+        <result property="viewId" column="view_id"/>
+        <result property="depth" column="depth"/>
+        <result property="ruleValue" column="rule_value"/>
+    </resultMap>
+
+    <resultMap id="isolationRow" type="com.orgauth.authz.infra.OrgIsolationRow">
+        <result property="orgUnitId" column="org_unit_id"/>
+        <result property="isolationUnitId" column="isolation_unit_id"/>
+    </resultMap>
+
+    <select id="countByCode" resultType="int">
+        SELECT COUNT(1)
+        FROM orgauth_authz.authz_collection
+        WHERE tenant_id = #{tenantId}
+          AND collection_code = #{collectionCode}
+    </select>
+
+    <insert id="insertCollection">
+        INSERT INTO orgauth_authz.authz_collection
+            (collection_id, tenant_id, collection_code, collection_name,
+             current_version, member_count, is_active,
+             created_by, created_at, updated_by, updated_at)
+        VALUES
+            (#{collectionId}, #{tenantId}, #{collectionCode}, #{collectionName},
+             0, 0, TRUE,
+             #{actorId}, #{now}, #{actorId}, #{now})
+    </insert>
+
+    <select id="selectCollection" resultMap="collectionRow">
+        SELECT collection_id, collection_code, collection_name,
+               current_version, member_count, is_active, created_at
+        FROM orgauth_authz.authz_collection
+        WHERE tenant_id = #{tenantId}
+          AND collection_id = #{collectionId}
+    </select>
+
+    <!-- 判定热路径：列清单刻意只含 version / count / active，连 code/name 都不取（R2） -->
+    <select id="selectCollectionForCheck" resultMap="collectionRow">
+        SELECT collection_id, current_version, member_count, is_active
+        FROM orgauth_authz.authz_collection
+        WHERE tenant_id = #{tenantId}
+          AND collection_id = #{collectionId}
+    </select>
+
+    <select id="selectCollectionForUpdate" resultMap="collectionRow">
+        SELECT collection_id, collection_code, collection_name,
+               current_version, member_count, is_active
+        FROM orgauth_authz.authz_collection
+        WHERE tenant_id = #{tenantId}
+          AND collection_id = #{collectionId}
+        FOR UPDATE
+    </select>
+
+    <select id="selectCollections" resultMap="collectionRow">
+        SELECT collection_id, collection_code, collection_name,
+               current_version, member_count, is_active
+        FROM orgauth_authz.authz_collection
+        WHERE tenant_id = #{tenantId}
+        ORDER BY collection_code, collection_id
+    </select>
+
+    <!-- 整体切换：版本与成员数在同一条 UPDATE 里落地，判定永远不会读到「一半新一半旧」 -->
+    <update id="updateCollectionSwitch">
+        UPDATE orgauth_authz.authz_collection
+        SET current_version = #{newVersion},
+            member_count    = #{memberCount},
+            updated_by      = #{actorId},
+            updated_at      = #{now}
+        WHERE tenant_id = #{tenantId}
+          AND collection_id = #{collectionId}
+          AND current_version = #{expectedVersion}
+    </update>
+
+    <!--
+      当前态判定必须用 clock_timestamp()（语句时刻），不能用 now()（事务开始时刻）：
+      引擎在同一个事务里「先插成员、再物化」，成员行的 valid_from 取应用时钟，
+      必然晚于事务开始；用 now() 会让刚写入的成员读不到，物化出 0 成员的空版本。
+    -->
+    <select id="selectCurrentExplicitOrgUnitIds" resultType="string">
+        SELECT DISTINCT m.org_unit_id
+        FROM orgauth_authz.authz_collection_member m
+        WHERE m.tenant_id = #{tenantId}
+          AND m.collection_id = #{collectionId}
+          AND m.transaction_to = 'infinity'::timestamptz
+          AND m.record_status = 'ACTIVE'
+          AND m.valid_from &lt;= clock_timestamp()
+          AND m.valid_to    &gt;  clock_timestamp()
+        ORDER BY m.org_unit_id
+    </select>
+
+    <select id="selectCurrentRules" resultMap="ruleRow">
+        SELECT r.rule_id, r.rule_type, r.org_unit_id, r.view_id, r.depth,
+               r.rule_value::text AS rule_value
+        FROM orgauth_authz.authz_collection_rule r
+        WHERE r.tenant_id = #{tenantId}
+          AND r.collection_id = #{collectionId}
+          AND r.transaction_to = 'infinity'::timestamptz
+          AND r.record_status = 'ACTIVE'
+          AND r.valid_from &lt;= clock_timestamp()
+          AND r.valid_to    &gt;  clock_timestamp()
+        ORDER BY r.rule_id
+    </select>
+
+    <update id="closeCurrentExplicitMember">
+        UPDATE orgauth_authz.authz_collection_member
+        SET transaction_to = #{now},
+            record_status  = 'SUPERSEDED',
+            valid_to       = CASE WHEN valid_to = 'infinity'::timestamptz THEN #{now} ELSE valid_to END,
+            updated_by     = #{actorId},
+            updated_at     = #{now}
+        WHERE tenant_id = #{tenantId}
+          AND collection_id = #{collectionId}
+          AND org_unit_id = #{orgUnitId}
+          AND transaction_to = 'infinity'::timestamptz
+    </update>
+
+    <insert id="insertExplicitMember">
+        INSERT INTO orgauth_authz.authz_collection_member
+            (member_id, tenant_id, collection_id, org_unit_id, version_no, record_status,
+             valid_from, valid_to, transaction_from, transaction_to,
+             created_by, created_at, updated_by, updated_at)
+        VALUES
+            (#{memberId}, #{tenantId}, #{collectionId}, #{orgUnitId}, #{versionNo}, 'ACTIVE',
+             #{now}, 'infinity'::timestamptz, #{now}, 'infinity'::timestamptz,
+             #{actorId}, #{now}, #{actorId}, #{now})
+    </insert>
+
+    <insert id="insertRule">
+        INSERT INTO orgauth_authz.authz_collection_rule
+            (rule_id, tenant_id, collection_id, rule_type, org_unit_id, view_id, depth, rule_value,
+             version_no, record_status,
+             valid_from, valid_to, transaction_from, transaction_to,
+             created_by, created_at, updated_by, updated_at)
+        VALUES
+            (#{ruleId}, #{tenantId}, #{collectionId}, #{ruleType}, #{orgUnitId}, #{viewId},
+             #{depth}, #{ruleValue}::jsonb,
+             1, 'ACTIVE',
+             #{now}, 'infinity'::timestamptz, #{now}, 'infinity'::timestamptz,
+             #{actorId}, #{now}, #{actorId}, #{now})
+    </insert>
+
+    <insert id="insertSnapshotRows">
+        INSERT INTO orgauth_authz.authz_collection_member_snapshot
+            (tenant_id, collection_id, collection_version, org_unit_id, source_kind, rule_id,
+             isolation_unit_id, valid_from, valid_to, built_at, source_message_id)
+        VALUES
+        <foreach collection="rows" item="r" separator=",">
+            (#{r.tenantId}, #{r.collectionId}, #{r.collectionVersion}, #{r.orgUnitId},
+             #{r.sourceKind}, #{r.ruleId}, #{r.isolationUnitId},
+             #{r.validFrom}, 'infinity'::timestamptz, #{r.builtAt}, #{r.sourceMessageId})
+        </foreach>
+    </insert>
+
+    <select id="countSnapshotMembers" resultType="int">
+        SELECT COUNT(1)
+        FROM orgauth_authz.authz_collection_member_snapshot s
+        WHERE s.tenant_id = #{tenantId}
+          AND s.collection_id = #{collectionId}
+          AND s.collection_version = #{collectionVersion}
+    </select>
+
+    <!--
+      V29/P0-2：物化时按隔离单元预聚合。与快照写入同事务；判定不再扫描成员快照。
+      同一版本重复物化走 upsert，保证幂等。
+    -->
+    <insert id="insertUnitCounts">
+        INSERT INTO orgauth_authz.collection_unit_count
+            (tenant_id, collection_id, collection_version, isolation_unit_id, member_count)
+        SELECT s.tenant_id, s.collection_id, s.collection_version,
+               s.isolation_unit_id, count(*)::int
+          FROM orgauth_authz.authz_collection_member_snapshot s
+         WHERE s.tenant_id = #{tenantId}
+           AND s.collection_id = #{collectionId}
+           AND s.collection_version = #{collectionVersion}
+         GROUP BY s.tenant_id, s.collection_id, s.collection_version, s.isolation_unit_id
+        ON CONFLICT (tenant_id, collection_id, collection_version, isolation_unit_id)
+        DO UPDATE SET member_count = EXCLUDED.member_count
+    </insert>
+
+    <!--
+      V29/P0-2：按「策略视图 × 隔离单元」预聚合。视图成员关系冻结在物化时点
+      （与集合版本不可变一致）；保留 VIEW 过滤语义，判定不读路径快照。
+    -->
+    <insert id="insertViewUnitCounts">
+        INSERT INTO orgauth_authz.collection_view_unit_count
+            (tenant_id, collection_id, collection_version, view_id, isolation_unit_id, member_count)
+        SELECT s.tenant_id, s.collection_id, s.collection_version, h.view_id,
+               s.isolation_unit_id, count(*)::int
+          FROM orgauth_authz.authz_collection_member_snapshot s
+          JOIN (
+                SELECT DISTINCT p.tenant_id, p.view_id, p.child_id
+                  FROM orgauth_authz.authz_org_path_snapshot p
+                 WHERE p.tenant_id = #{tenantId}
+                   AND p.valid_from &lt;= #{at}
+                   AND p.valid_to &gt; #{at}
+                   AND p.transaction_from &lt;= #{at}
+                   AND p.transaction_to &gt; #{at}
+               ) h
+            ON h.tenant_id = s.tenant_id
+           AND h.child_id = s.org_unit_id
+         WHERE s.tenant_id = #{tenantId}
+           AND s.collection_id = #{collectionId}
+           AND s.collection_version = #{collectionVersion}
+         GROUP BY s.tenant_id, s.collection_id, s.collection_version,
+                  h.view_id, s.isolation_unit_id
+        ON CONFLICT (tenant_id, collection_id, collection_version, view_id, isolation_unit_id)
+        DO UPDATE SET member_count = EXCLUDED.member_count
+    </insert>
+
+    <!--
+      V29/P0-2 判定计数：只读预聚合表，按可见单元 SUM 1–2 行。
+      · viewId 非空 → collection_view_unit_count（保留视图过滤语义）
+      · viewId 为空 → collection_unit_count
+      本语句不出现 authz_collection_member_snapshot / authz_org_path_snapshot；
+      测试 CollectionMapperXmlTest 对此做硬断言。
+    -->
+    <select id="sumVisibleUnitCounts" resultType="int">
+        SELECT COALESCE(SUM(c.member_count), 0)::int
+        FROM
+        <choose>
+            <when test="viewId != null and viewId != ''">
+                orgauth_authz.collection_view_unit_count c
+            </when>
+            <otherwise>
+                orgauth_authz.collection_unit_count c
+            </otherwise>
+        </choose>
+        WHERE c.tenant_id = #{tenantId}
+          AND c.collection_id = #{collectionId}
+          AND c.collection_version = #{collectionVersion}
+        <choose>
+            <when test="visibleUnitIds != null and visibleUnitIds.size() > 0">
+                AND c.isolation_unit_id IN
+                <foreach collection="visibleUnitIds" item="unitId" open="(" separator="," close=")">
+                    #{unitId}
+                </foreach>
+            </when>
+            <otherwise>
+                AND 1 = 0
+            </otherwise>
+        </choose>
+        <if test="viewId != null and viewId != ''">
+            AND c.view_id = #{viewId}
+        </if>
+    </select>
+
+    <!-- 展开接口专用：判定路径调用本语句即缺陷（D8） -->
+    <select id="selectSnapshotOrgUnitIds" resultType="string">
+        SELECT s.org_unit_id
+        FROM orgauth_authz.authz_collection_member_snapshot s
+        WHERE s.tenant_id = #{tenantId}
+          AND s.collection_id = #{collectionId}
+          AND s.collection_version = #{collectionVersion}
+        <choose>
+            <when test="visibleUnitIds != null and visibleUnitIds.size() > 0">
+                AND s.isolation_unit_id IN
+                <foreach collection="visibleUnitIds" item="unitId" open="(" separator="," close=")">
+                    #{unitId}
+                </foreach>
+            </when>
+            <otherwise>
+                AND 1 = 0
+            </otherwise>
+        </choose>
+        <if test="viewId != null and viewId != ''">
+            AND EXISTS (
+                SELECT 1
+                FROM orgauth_authz.authz_org_path_snapshot h
+                WHERE h.tenant_id = s.tenant_id
+                  AND h.view_id = #{viewId}
+                  AND h.child_id = s.org_unit_id
+                  AND h.valid_from &lt;= #{asOf}
+                  AND h.valid_to    &gt;  #{asOf}
+                  AND h.transaction_from &lt;= #{asKnownAt}
+                  AND h.transaction_to    &gt;  #{asKnownAt}
+            )
+        </if>
+        ORDER BY s.org_unit_id
+    </select>
+
+    <select id="selectRuleRootPath" resultType="string">
+        SELECT h.path::text
+        FROM orgauth_authz.authz_org_path_snapshot h
+        WHERE h.tenant_id = #{tenantId}
+          AND h.view_id = #{viewId}
+          AND h.child_id = #{orgUnitId}
+          AND h.transaction_from &lt;= #{at}
+          AND h.transaction_to    &gt;  #{at}
+          AND h.valid_from &lt;= #{at}
+          AND h.valid_to    &gt;  #{at}
+        ORDER BY h.version_no DESC
+        LIMIT 1
+    </select>
+
+    <select id="selectRuleSubtreeOrgUnitIds" resultType="string">
+        SELECT h.child_id
+        FROM orgauth_authz.authz_org_path_snapshot h
+        WHERE h.tenant_id = #{tenantId}
+          AND h.view_id = #{viewId}
+          AND h.transaction_from &lt;= #{at}
+          AND h.transaction_to    &gt;  #{at}
+          AND h.valid_from &lt;= #{at}
+          AND h.valid_to    &gt;  #{at}
+          AND h.path &lt;@ #{path}::ltree
+        <if test="depth != null">
+          AND nlevel(h.path) - nlevel(#{path}::ltree) &lt; #{depth}
+        </if>
+        ORDER BY h.depth, h.child_id
+    </select>
+
+    <select id="selectOrgIsolationUnits" resultMap="isolationRow">
+        SELECT s.org_unit_id, s.isolation_unit_id
+        FROM orgauth_authz.authz_org_isolation_snapshot s
+        WHERE s.tenant_id = #{tenantId}
+          AND s.transaction_to = 'infinity'::timestamptz
+          AND s.record_status = 'ACTIVE'
+          AND s.org_unit_id IN
+        <foreach collection="orgUnitIds" item="orgUnitId" open="(" separator="," close=")">
+            #{orgUnitId}
+        </foreach>
+    </select>
+
+</mapper>

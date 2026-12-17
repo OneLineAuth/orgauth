@@ -1,0 +1,744 @@
+{
+  "suite": "orgauth-authz-golden-cases-v3",
+  "version": "3.0.0",
+  "status": "CONTRACT-REGRESSION-2026-11-16",
+  "purpose": "v1.2 B1 契约级回归基准：同维度取并、跨维度投影、多维度未声明 1007、维度未绑视图 1008 / 运行期 DENY。与 v2 同构（读 JSON + mock mapper），由 AuthorizationGoldenCasesV3Test 参数化回放。",
+  "aligned_against": [
+    "AuthorizationAppService.restrictToDimension()：查询前按维度 view_id 裁剪授权行，跨维度不取并",
+    "AuthorizationAppService.doCheck() COLLECTION 分支：同一维度内多个 collection 以 id@version 为键累加",
+    "AuthorizationAppService.doCheck() ORG_TREE 分支：同一维度内多条 UNDER 以 path 为键累加",
+    "AuthorizationAppService.doCheck() 的 DIMENSION_NOT_APPLICABLE 运行期拒绝（view_id 为空，查 grants 之前）",
+    "SessionResolutionService.resolveDimension() 的 1007 / 1008 分支"
+  ],
+  "test_binding": {
+    "test_class": "platform/backend/orgauth-authz/src/test/java/com/orgauth/authz/app/AuthorizationGoldenCasesV3Test.java",
+    "driver": "逐条构造 CheckDtos.Request → 按 resolution 桩驱动 AuthzSessionMapper / AuthzQueryMapper / CollectionMapper → 断言 decision、dimension 回显、row_filters 实际范围、collection_scope、错误码",
+    "grant_driver": "resolution.grants：声明 selectGrantsByAssignment 返回哪些行；是否参与本次判定由产品代码 restrictToDimension() 决定（这是本 fixture 的关键）",
+    "collection_driver": "fixture.collections：声明 selectCollectionForCheck 的 version/member_count 与 sumVisibleUnitCounts 的可见计数"
+  },
+  "source_refs": {
+    "contract": "check契约_v2.0_设计.md §3/§4-S3 + ADR-016 §11 P5",
+    "error_codes": "orgauth-common AuthzErrorCode：TS-AUTHZ-1007/1008"
+  },
+  "fixture": {
+    "tenants": [
+      "T001"
+    ],
+    "assignments": {
+      "ASG-A": {
+        "party_id": "P-001",
+        "legal_entity_id": "LE-A",
+        "org_unit_id": "OU-A-EAST",
+        "version_no": 1,
+        "valid_from": "2024-01-01",
+        "valid_to": "2028-12-31",
+        "transaction_from": "2024-01-01",
+        "transaction_to": "2028-12-31"
+      }
+    },
+    "dimensions": {
+      "DIM_A": {
+        "view_id": "VIEW-A",
+        "is_active": true
+      },
+      "DIM_B": {
+        "view_id": "VIEW-B",
+        "is_active": true
+      },
+      "DIM_UNBOUND": {
+        "view_id": null,
+        "is_active": true
+      }
+    },
+    "collections": {
+      "COL-A-1": {
+        "current_version": 3,
+        "member_count": 4,
+        "visible_count": 4,
+        "is_active": true
+      },
+      "COL-A-2": {
+        "current_version": 5,
+        "member_count": 3,
+        "visible_count": 3,
+        "is_active": true
+      },
+      "COL-B-1": {
+        "current_version": 7,
+        "member_count": 2,
+        "visible_count": 2,
+        "is_active": true
+      }
+    },
+    "grants": {
+      "G-A-COLL-1": {
+        "role_code": "R_DIM_A",
+        "scope_type": "ORG",
+        "scope_rule_type": "COLLECTION",
+        "scope_rule_value": {
+          "collection_id": "COL-A-1"
+        },
+        "view_id": "VIEW-A"
+      },
+      "G-A-COLL-2": {
+        "role_code": "R_DIM_A",
+        "scope_type": "ORG",
+        "scope_rule_type": "COLLECTION",
+        "scope_rule_value": {
+          "collection_id": "COL-A-2"
+        },
+        "view_id": "VIEW-A"
+      },
+      "G-A-ORG-EAST": {
+        "role_code": "R_DIM_A",
+        "scope_type": "ORG",
+        "scope_rule_type": "ORG_TREE",
+        "scope_rule_value": {
+          "org_unit_id": "OU-A-EAST"
+        },
+        "view_id": "VIEW-A"
+      },
+      "G-A-ORG-WEST": {
+        "role_code": "R_DIM_A",
+        "scope_type": "ORG",
+        "scope_rule_type": "ORG_TREE",
+        "scope_rule_value": {
+          "org_unit_id": "OU-A-WEST"
+        },
+        "view_id": "VIEW-A"
+      },
+      "G-B-COLL": {
+        "role_code": "R_DIM_B",
+        "scope_type": "ORG",
+        "scope_rule_type": "COLLECTION",
+        "scope_rule_value": {
+          "collection_id": "COL-B-1"
+        },
+        "view_id": "VIEW-B"
+      },
+      "G-B-ORG": {
+        "role_code": "R_DIM_B",
+        "scope_type": "ORG",
+        "scope_rule_type": "ORG_TREE",
+        "scope_rule_value": {
+          "org_unit_id": "OU-B"
+        },
+        "view_id": "VIEW-B"
+      },
+      "G-B-ALL": {
+        "role_code": "R_DIM_B",
+        "scope_type": "GLOBAL",
+        "scope_rule_type": "ALL",
+        "scope_rule_value": null,
+        "view_id": "VIEW-B"
+      }
+    },
+    "org_paths": {
+      "VIEW-A": {
+        "OU-A-EAST": "OU-GROUP.OU-A-EAST",
+        "OU-A-WEST": "OU-GROUP.OU-A-WEST"
+      },
+      "VIEW-B": {
+        "OU-B": "OU-GROUP.OU-B"
+      }
+    }
+  },
+  "cases": [
+    {
+      "case_id": "TS-AUTHZ-V3-001",
+      "title": "同一维度内两个集合同时授予：取并（累加），两个 COLLECTION 行过滤都在",
+      "focus": "ADR-016 §11 P5：同维度内两条授权是 RBAC 常规累加，不能被后一条覆盖。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V3-001",
+        "context_attributes": {
+          "org_id": "OU-A-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": "DIM_A"
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-A"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "DIM_A",
+          "DIM_B"
+        ],
+        "grants": [
+          "G-A-COLL-1",
+          "G-A-COLL-2"
+        ]
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "reason_prefix": "Role:",
+        "dimension": "DIM_A",
+        "decision_path": "FAST",
+        "subject_context": {
+          "assignment_id": "ASG-A",
+          "legal_entity_id": "LE-A",
+          "org_unit_id": "OU-A-EAST"
+        },
+        "row_filters": [
+          {
+            "field": "org_id",
+            "op": "COLLECTION",
+            "value": "COL-A-1@3"
+          },
+          {
+            "field": "org_id",
+            "op": "COLLECTION",
+            "value": "COL-A-2@5"
+          }
+        ],
+        "forbidden_filter_values": [],
+        "collection_scope": {
+          "reported_count": 7,
+          "visible_count": 7,
+          "filtered_out_count": 0,
+          "collection_ids": [
+            "COL-A-1@3",
+            "COL-A-2@5"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V3-002",
+      "title": "同一维度内两条 ORG_TREE 同时授予：取并，两条 UNDER 都在",
+      "focus": "同维度内两条范围策略累加；跨维度裁剪发生在范围解释之前。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V3-002",
+        "context_attributes": {
+          "org_id": "OU-A-WEST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": "DIM_A"
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-A"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "DIM_A",
+          "DIM_B"
+        ],
+        "grants": [
+          "G-A-ORG-EAST",
+          "G-A-ORG-WEST"
+        ]
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "reason_prefix": "Role:",
+        "dimension": "DIM_A",
+        "decision_path": "FAST",
+        "subject_context": {
+          "assignment_id": "ASG-A",
+          "legal_entity_id": "LE-A",
+          "org_unit_id": "OU-A-EAST"
+        },
+        "row_filters": [
+          {
+            "field": "org_path",
+            "op": "UNDER",
+            "value": "OU-GROUP.OU-A-EAST"
+          },
+          {
+            "field": "org_path",
+            "op": "UNDER",
+            "value": "OU-GROUP.OU-A-WEST"
+          }
+        ],
+        "forbidden_filter_values": [
+          "COL-B-1@7",
+          "OU-GROUP.OU-B"
+        ]
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V3-003",
+      "title": "跨维度投影（声明 A）：A 与 B 各有集合和树范围，结果只含 A 的实际范围值",
+      "focus": "关键反例：mapper 同时返回 A/B 两组授权，A 的结果不得出现 B 的 COL-B-1@7 或 OU-GROUP.OU-B。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V3-003",
+        "context_attributes": {
+          "org_id": "OU-A-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": "DIM_A"
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-A"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "DIM_A",
+          "DIM_B"
+        ],
+        "grants": [
+          "G-A-COLL-1",
+          "G-A-ORG-EAST",
+          "G-B-COLL",
+          "G-B-ORG"
+        ]
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "reason_prefix": "Role:",
+        "dimension": "DIM_A",
+        "decision_path": "FAST",
+        "subject_context": {
+          "assignment_id": "ASG-A",
+          "legal_entity_id": "LE-A",
+          "org_unit_id": "OU-A-EAST"
+        },
+        "row_filters": [
+          {
+            "field": "org_id",
+            "op": "COLLECTION",
+            "value": "COL-A-1@3"
+          },
+          {
+            "field": "org_path",
+            "op": "UNDER",
+            "value": "OU-GROUP.OU-A-EAST"
+          }
+        ],
+        "forbidden_filter_values": [
+          "COL-B-1@7",
+          "OU-GROUP.OU-B"
+        ],
+        "collection_scope": {
+          "reported_count": 4,
+          "visible_count": 4,
+          "filtered_out_count": 0,
+          "collection_ids": [
+            "COL-A-1@3"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V3-004",
+      "title": "跨维度投影（声明 B）：B 的结果只含 B 的实际范围值，对 A 对称",
+      "focus": "同一组授权换声明维度后结果必须完全换一套范围，证明不是并集后取宽。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V3-004",
+        "context_attributes": {
+          "org_id": "OU-B"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": "DIM_B"
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-A"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "DIM_A",
+          "DIM_B"
+        ],
+        "grants": [
+          "G-A-COLL-1",
+          "G-A-ORG-EAST",
+          "G-B-COLL",
+          "G-B-ORG"
+        ]
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "reason_prefix": "Role:",
+        "dimension": "DIM_B",
+        "decision_path": "FAST",
+        "subject_context": {
+          "assignment_id": "ASG-A",
+          "legal_entity_id": "LE-A",
+          "org_unit_id": "OU-A-EAST"
+        },
+        "row_filters": [
+          {
+            "field": "org_id",
+            "op": "COLLECTION",
+            "value": "COL-B-1@7"
+          },
+          {
+            "field": "org_path",
+            "op": "UNDER",
+            "value": "OU-GROUP.OU-B"
+          }
+        ],
+        "forbidden_filter_values": [
+          "COL-A-1@3",
+          "COL-A-2@5",
+          "OU-GROUP.OU-A-EAST",
+          "OU-GROUP.OU-A-WEST"
+        ],
+        "collection_scope": {
+          "reported_count": 2,
+          "visible_count": 2,
+          "filtered_out_count": 0,
+          "collection_ids": [
+            "COL-B-1@7"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V3-005",
+      "title": "同一维度内集合与 ORG_TREE 混合授予：取并，且不混入 B 的范围",
+      "focus": "集合与树范围是同一口径内的两种范围来源，同维度累加；维度边界仍只认声明维度。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V3-005",
+        "context_attributes": {
+          "org_id": "OU-A-WEST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": "DIM_A"
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-A"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "DIM_A",
+          "DIM_B"
+        ],
+        "grants": [
+          "G-A-COLL-2",
+          "G-A-ORG-WEST",
+          "G-B-COLL",
+          "G-B-ORG"
+        ]
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "reason_prefix": "Role:",
+        "dimension": "DIM_A",
+        "decision_path": "FAST",
+        "subject_context": {
+          "assignment_id": "ASG-A",
+          "legal_entity_id": "LE-A",
+          "org_unit_id": "OU-A-EAST"
+        },
+        "row_filters": [
+          {
+            "field": "org_id",
+            "op": "COLLECTION",
+            "value": "COL-A-2@5"
+          },
+          {
+            "field": "org_path",
+            "op": "UNDER",
+            "value": "OU-GROUP.OU-A-WEST"
+          }
+        ],
+        "forbidden_filter_values": [
+          "COL-B-1@7",
+          "OU-GROUP.OU-B"
+        ],
+        "collection_scope": {
+          "reported_count": 3,
+          "visible_count": 3,
+          "filtered_out_count": 0,
+          "collection_ids": [
+            "COL-A-2@5"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V3-006",
+      "title": "多维度租户未声明维度：400 TS-AUTHZ-1007，列出全部启用维度",
+      "focus": "≥2 维必须显式选择，禁止回落任一维度，也不得先按某个维度算出结果。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V3-006",
+        "context_attributes": {
+          "org_id": "OU-A-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": null
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-A"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "DIM_A",
+          "DIM_B"
+        ],
+        "grants": []
+      },
+      "expected": {
+        "error_code": "TS-AUTHZ-1007",
+        "http_status": 400,
+        "data": {
+          "enabled_dimensions": [
+            "DIM_A",
+            "DIM_B"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V3-007",
+      "title": "请求期指定未绑视图的维度：400 TS-AUTHZ-1008",
+      "focus": "维度存在且启用，但 scope_dimension.view_id 为空：请求参数不成立，属 400 而不是 DENY。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V3-007",
+        "context_attributes": {
+          "org_id": "OU-A-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": "DIM_UNBOUND"
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-A"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "DIM_UNBOUND"
+        ],
+        "grants": []
+      },
+      "expected": {
+        "error_code": "TS-AUTHZ-1008",
+        "http_status": 400,
+        "data": {
+          "dimension": "DIM_UNBOUND"
+        }
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V3-008",
+      "title": "运行期维度边界缺失：唯一维度未绑视图 → DENY DIMENSION_NOT_APPLICABLE",
+      "focus": "未声明维度且唯一启用维度没有 view_id：解析成功但判定层在查 grants 之前 fail-closed。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V3-008",
+        "context_attributes": {
+          "org_id": "OU-A-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": null
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-A"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "DIM_UNBOUND"
+        ],
+        "grants": []
+      },
+      "expected": {
+        "decision": "DENY",
+        "reason_prefix": "DIMENSION_NOT_APPLICABLE",
+        "dimension": "DIM_UNBOUND",
+        "decision_path": "FAST",
+        "subject_context": {
+          "assignment_id": "ASG-A",
+          "legal_entity_id": "LE-A",
+          "org_unit_id": "OU-A-EAST"
+        },
+        "row_filters": [],
+        "forbidden_filter_values": []
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V3-009",
+      "title": "别的维度有 GLOBAL ALL：声明 A 时仍 DENY，不得借 B 的 ALL 取宽",
+      "focus": "关键反例：mapper 返回的唯一授权属于 B（ALL），A 内无授权 → DENY NO_GRANT_IN_DIMENSION，row_filters 为空。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V3-009",
+        "context_attributes": {
+          "org_id": "OU-A-EAST"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": "DIM_A"
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-A"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "DIM_A",
+          "DIM_B"
+        ],
+        "grants": [
+          "G-B-ALL"
+        ]
+      },
+      "expected": {
+        "decision": "DENY",
+        "reason_prefix": "NO_GRANT_IN_DIMENSION",
+        "dimension": "DIM_A",
+        "decision_path": "FAST",
+        "subject_context": {
+          "assignment_id": "ASG-A",
+          "legal_entity_id": "LE-A",
+          "org_unit_id": "OU-A-EAST"
+        },
+        "row_filters": [],
+        "forbidden_filter_values": [
+          "OU-GROUP.OU-B",
+          "COL-B-1@7"
+        ]
+      }
+    },
+    {
+      "case_id": "TS-AUTHZ-V3-010",
+      "title": "对 A 的授权不得让声明 B 的请求变宽：B 内无授权 → DENY",
+      "focus": "与 009 对称：mapper 只返回 A 的集合与树范围，B 请求必须 DENY NO_GRANT_IN_DIMENSION，不得取 A 的范围。",
+      "tenant_id": "T001",
+      "subject": {
+        "party_id": "P-001",
+        "acting_assignment_id": null
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-V3-010",
+        "context_attributes": {
+          "org_id": "OU-B"
+        }
+      },
+      "context": {
+        "as_of": null,
+        "as_known_at": null,
+        "dimension": "DIM_B"
+      },
+      "resolution": {
+        "valid_assignments": [
+          "ASG-A"
+        ],
+        "assignment_history": {},
+        "dimensions": [
+          "DIM_A",
+          "DIM_B"
+        ],
+        "grants": [
+          "G-A-COLL-1",
+          "G-A-ORG-EAST",
+          "G-A-ORG-WEST"
+        ]
+      },
+      "expected": {
+        "decision": "DENY",
+        "reason_prefix": "NO_GRANT_IN_DIMENSION",
+        "dimension": "DIM_B",
+        "decision_path": "FAST",
+        "subject_context": {
+          "assignment_id": "ASG-A",
+          "legal_entity_id": "LE-A",
+          "org_unit_id": "OU-A-EAST"
+        },
+        "row_filters": [],
+        "forbidden_filter_values": [
+          "COL-A-1@3",
+          "COL-A-2@5",
+          "OU-GROUP.OU-A-EAST",
+          "OU-GROUP.OU-A-WEST"
+        ]
+      }
+    }
+  ]
+}

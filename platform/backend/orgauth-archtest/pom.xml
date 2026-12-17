@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.orgauth</groupId>
+        <artifactId>orgauth-backend-parent</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>orgauth-archtest</artifactId>
+    <name>orgauth-archtest</name>
+    <description>架构守护：ArchUnit A1-A10，任一失败即构建失败（CI G2）</description>
+
+    <!--
+      这些依赖全是 test scope：本模块不产出可运行代码，只"看"别的模块的字节码。
+      注意必须依赖被检查的模块，否则 ArchUnit 扫不到对应包，规则会空跑通过 ——
+      这是 ArchUnit 最常见的使用事故：规则写得很漂亮，但一个类都没导入。
+    -->
+    <dependencies>
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-common</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-contract</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-org</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-assign</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-authz</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- G7：SPI 契约的签名断言（无 decision 类型）需要看见接口与内置实现 -->
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-spi</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- G8：插件宿主自身的边界（不得依赖业务内部包 / Spring Web / ORM） -->
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-plugin-host</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!--
+          AI 适配阶段 0 新增模块。加进来不是为了给它写新规则，而是为了让 A1–A13
+          <b>真的扫到它</b>：ArchUnit 只分析 classpath 上的类，模块不进依赖 = 规则空跑通过
+          （本文件开头那条"空跑通过陷阱"的注释说的就是这件事）。
+        -->
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-mcp</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit-junit5</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

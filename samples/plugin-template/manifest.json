@@ -1,0 +1,21 @@
+{
+  "id": "plugin-template",
+  "version": "1.0.0",
+  "spiContract": "1.0",
+  "vendor": "Your Company",
+  "description": "OrgAuth ISV 插件模板：实现 ScopeResolver 的最小可运行示例。",
+  "enabled": true,
+  "implementations": [
+    "com.example.orgauth.plugin.TemplateScopeResolver"
+  ],
+  "branding": {
+    "product_name": "",
+    "logo_url": "",
+    "theme_primary": "",
+    "login_title": "",
+    "login_subtitle": "",
+    "footer_text": "",
+    "favicon_url": "",
+    "demo_notice": ""
+  }
+}

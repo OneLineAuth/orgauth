@@ -1,0 +1,9 @@
+{
+  "id": "good-plugin",
+  "version": "1.0.0",
+  "spiContract": "1.0",
+  "vendor": "OrgAuth QA",
+  "description": "合规样例：实现 ScopeResolver，无禁止项。",
+  "enabled": true,
+  "implementations": ["com.acme.good.GoodScopeResolver"]
+}

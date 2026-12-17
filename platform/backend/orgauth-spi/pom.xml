@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.orgauth</groupId>
+        <artifactId>orgauth-backend-parent</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>orgauth-spi</artifactId>
+    <name>orgauth-spi</name>
+    <description>L2 扩展点契约（ADR-014）：四个 SPI 接口 + 只读 DTO + 内置默认实现。零框架依赖</description>
+
+    <!--
+      为什么是独立模块而不是放在 orgauth-contract：
+      1) contract 是"服务间"契约（含 Bean Validation），SPI 是"内核与扩展包之间"的契约，
+         两者的演进节奏与兼容承诺不同（SPI 主版本必须与 extension.yaml.contract_version 相等）；
+      2) 本模块必须能被 L3 外挂包的受限 classloader 独立暴露，parent 里只暴露 spi + contract + JDK，
+         如果 SPI 混在 contract 里，外挂包会被迫看见全部服务间 DTO；
+      3) 本模块**零依赖**（不依赖 Spring / MyBatis / 内核任何模块）。这不是洁癖：
+         一旦 SPI 能 import 内核类，扩展就能绕过判定主流程直接改数据，I3「扩展不夺权」当场失效。
+         架构测试 G7_9 把这条变成构建失败。
+    -->
+    <dependencies>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

@@ -1,0 +1,2 @@
+com.orgauth.common.config.OrgAuthCommonAutoConfiguration
+com.orgauth.common.config.CommunityLicenseConfiguration

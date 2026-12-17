@@ -1,0 +1,112 @@
+server:
+  # 默认端口改为不常用端口；可用 ORGAUTH_ASSIGN_PORT 覆盖（start-all.ps1 也支持 -AssignPort）
+  port: ${ORGAUTH_ASSIGN_PORT:18083}
+
+spring:
+  application:
+    name: orgauth-assign
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:orgauth}
+    username: ${DB_USER:orgauth_assign}
+    password: ${DB_PASSWORD:orgauth_assign}
+    hikari:
+      pool-name: orgauth-assign-pool
+      maximum-pool-size: 20
+      minimum-idle: 2
+      connection-timeout: 3000
+      connection-init-sql: SET TimeZone = 'UTC'
+  # DDL 单一来源 = platform/sql（评审 F1）：模块内不得自带迁移脚本，
+  # 只读 classpath:db/platform（父 POM 按显式清单打包的 V1-V8）。
+  flyway:
+    enabled: ${FLYWAY_ENABLED:true}
+    locations: ${ORGAUTH_FLYWAY_LOCATIONS:classpath:db/platform}
+    default-schema: public
+    schemas: public
+    table: flyway_schema_history
+    baseline-on-migrate: false
+    validate-on-migrate: true
+    clean-disabled: true
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+    default-property-inclusion: always
+
+mybatis:
+  mapper-locations: classpath*:mapper/**/*.xml
+  type-handlers-package: com.orgauth.common.temporal.mybatis
+  configuration:
+    default-enum-type-handler: org.apache.ibatis.type.EnumTypeHandler
+    jdbc-type-for-null: 'NULL'
+
+orgauth:
+  # 调岗后同步回填 authz 任职快照（POST /internal/v1/authz/snapshot/backfill）。
+  # 由 start-all.ps1 按 -AuthzPort 注入；生产按服务发现地址覆盖。
+  authz:
+    base-url: ${ORGAUTH_AUTHZ_BASE_URL:http://127.0.0.1:18084}
+  # v1.5 P2 白标（部署级，优先级最高）。留空 = OrgAuth默认值；改完重启生效，不需要重新构建前端。
+  brand:
+    product-name: ${ORGAUTH_BRAND_PRODUCT_NAME:}
+    logo-url: ${ORGAUTH_BRAND_LOGO_URL:}
+    theme-primary: ${ORGAUTH_BRAND_THEME_PRIMARY:}
+    login-title: ${ORGAUTH_BRAND_LOGIN_TITLE:}
+    login-subtitle: ${ORGAUTH_BRAND_LOGIN_SUBTITLE:}
+    footer-text: ${ORGAUTH_BRAND_FOOTER_TEXT:}
+    favicon-url: ${ORGAUTH_BRAND_FAVICON_URL:}
+  # v1.5 P3 前端配置包（字段标签 / 列表列显隐 / 字典项）；留空 = 内置默认配置
+  ui:
+    config-file: ${ORGAUTH_UI_CONFIG_FILE:}
+  rate-limit:
+    enabled: ${ORGAUTH_RATE_LIMIT_ENABLED:true}
+    login-per-minute: ${ORGAUTH_RATE_LIMIT_LOGIN_PER_MINUTE:10}
+    check-per-minute: ${ORGAUTH_RATE_LIMIT_CHECK_PER_MINUTE:120}
+  admin:
+    auth:
+      mode: ${ORGAUTH_ADMIN_AUTH_MODE:dev}
+      token-secret: ${ORGAUTH_ADMIN_TOKEN_SECRET:}
+      gateway-secret: ${ORGAUTH_GATEWAY_SECRET:}
+      local-username: ${ORGAUTH_LOCAL_ADMIN_USERNAME:}
+      local-password: ${ORGAUTH_LOCAL_ADMIN_PASSWORD:}
+      local-tenant: ${ORGAUTH_LOCAL_ADMIN_TENANT:}
+      local-party: ${ORGAUTH_LOCAL_ADMIN_PARTY:}
+      local-role: ${ORGAUTH_LOCAL_ADMIN_ROLE:platform_admin}
+      token-ttl-seconds: ${ORGAUTH_ADMIN_TOKEN_TTL:1800}
+      act-as-enabled: ${ORGAUTH_ACT_AS_ENABLED:true}
+      demo-login-enabled: ${ORGAUTH_ADMIN_AUTH_DEMO_LOGIN_ENABLED:false}
+      check-require-api-key: ${ORGAUTH_CHECK_REQUIRE_API_KEY:false}
+      check-api-key: ${ORGAUTH_CHECK_API_KEY:}
+  id:
+    worker-id: 3
+    datacenter-id: 1
+  tenant:
+    rls:
+      enabled: true
+      fail-fast: true
+  temporal:
+    tables:
+      assignment:
+        # 冻结包 §3.1：assignment_id / party_id 写入即锁定
+        immutable-columns: [tenant_id, assignment_id, party_id]
+        system-only-columns: [org_nature, org_unit_id]
+      reporting_relationship:
+        immutable-columns: [tenant_id, relationship_id, sub_assignment_id, sup_assignment_id, view_id]
+        system-only-columns: []
+      org_membership:
+        immutable-columns: [tenant_id, membership_id, party_id, org_unit_id]
+        system-only-columns: []
+
+  # ADR-020：试用授权。默认关闭 = 与未引入 license 时完全一致（零 bean / 零 filter / 零 IO）。
+  license:
+    enabled: ${ORGAUTH_LICENSE_ENABLED:false}
+    file: ${ORGAUTH_LICENSE_FILE:./license.json}
+    public-key: ${ORGAUTH_LICENSE_PUBLIC_KEY:}
+    public-key-path: ${ORGAUTH_LICENSE_PUBLIC_KEY_PATH:}
+    product-id: ${ORGAUTH_LICENSE_PRODUCT_ID:ORGAUTH}
+    grace-days: ${ORGAUTH_LICENSE_GRACE_DAYS:7}
+    state-dir: ${ORGAUTH_LICENSE_STATE_DIR:${user.home}/.orgauth/license}
+    audit-tenant: ${ORGAUTH_LICENSE_AUDIT_TENANT:T-SYSTEM}
+    session-ttl-seconds: ${ORGAUTH_LICENSE_SESSION_TTL:1800}
+
+logging:
+  level:
+    com.orgauth: DEBUG
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level [%X{trace_id}] %logger{36} - %msg%n"

@@ -1,0 +1,9 @@
+{
+  "id": "bad-ddl",
+  "version": "1.0.0",
+  "spiContract": "1.0",
+  "vendor": "OrgAuth QA",
+  "description": "违规样例：含 CREATE TABLE。",
+  "enabled": true,
+  "implementations": ["com.acme.bad.DdlPlugin"]
+}

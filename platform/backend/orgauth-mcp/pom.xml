@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.orgauth</groupId>
+        <artifactId>orgauth-backend-parent</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>orgauth-mcp</artifactId>
+    <name>orgauth-mcp</name>
+    <description>MCP Server 骨架：stdio JSON-RPC，两个工具纯转调 /check 与 /visible-orgs（零授权逻辑）</description>
+
+    <!--
+      刻意不依赖任何内核模块（common / contract / authz / org / assign / core），原因有二：
+      1) 架构边界：MCP 只是"协议适配层"，一旦 import 内核类，"不做任何授权判断"这条约束
+         就只能靠自觉维持；用 HTTP 转调则从依赖图上就无法长出第二套授权逻辑（A1–A13 也不会被它打破）；
+      2) 可独立部署：MCP 网关要能被 Agent 侧按需起停，不该拖着整栈依赖。
+      唯一的第三方依赖是 Jackson —— 它已由 spring-boot-starter-parent 统一管理版本，
+      不是"新引入的依赖源"，且零传递依赖风险。
+    -->
+    <dependencies>
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!--
+              Main-Class 写在 jar 插件而不是 shade 的 ManifestResourceTransformer：
+              shade 3.2.4 的 transformer 配置在本仓库的 Plexus 下会报
+              "Cannot find 'resource' in class ManifestResourceTransformer"（已在实跑中遇到）。
+              jar 插件先写进原始 MANIFEST，shade 合并时会保留它——效果相同且少一处配置耦合。
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <archive>
+                        <manifest>
+                            <mainClass>com.orgauth.mcp.McpServer</mainClass>
+                        </manifest>
+                    </archive>
+                </configuration>
+            </plugin>
+            <!--
+              为什么要 shade：交付要求"两条可复制的 MCP 调用命令"，命令里不能出现
+              一长串依赖 classpath。打一个含 Jackson 的可执行 jar，命令就只剩 java -jar。
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.2.4</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                        <configuration>
+                            <!-- 不生成 dependency-reduced-pom.xml：它会改仓库里的 pom，制造噪音 -->
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <shadedArtifactAttached>true</shadedArtifactAttached>
+                            <shadedClassifierName>all</shadedClassifierName>
+                            <filters>
+                                <filter>
+                                    <artifact>*:*</artifact>
+                                    <excludes>
+                                        <exclude>META-INF/*.SF</exclude>
+                                        <exclude>META-INF/*.DSA</exclude>
+                                        <exclude>META-INF/*.RSA</exclude>
+                                    </excludes>
+                                </filter>
+                            </filters>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

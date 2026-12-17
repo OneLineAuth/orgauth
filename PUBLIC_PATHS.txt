@@ -1,0 +1,69 @@
+# OrgAuth 公开仓库路径清单
+# 说明：本清单是公开仓库的唯一来源；未列出的路径一律不导出。
+# 变更本文件必须单独提交，并在 PR 描述里说明为什么新路径可以公开。
+#
+# 明确不导出（写在这里，避免后来者以为是"漏了"）：
+#   platform/docs/产品化/     内部工作产物：发布排期、商业思考、勘误
+#   platform/docs/客户材料/   客户材料与二进制 docx（正文品牌名需用 Word 重做）
+#   platform/docs/验证报告/   内部验证报告
+#   platform/docs/验收/       验收记录与虚机/口令信息
+#   platform/docs/环境/       环境清单（可能含地址与凭据线索）
+#   platform/docs/引流/       营销文章与草稿（含未发布工作稿）
+#   platform/docs/部署/       已迁出：部署以 platform/deploy/README.md 为准
+#   platform/license/         商业许可材料（公钥/离线激活/示例 license/状态脚本）
+#   截图/                     工作截图
+#   _tmp/、release/、.m2repo/ 构建/临时产物
+#   target/、node_modules/、dist/ 构建产物
+#   .githooks/                内部提交流程与自测脚本
+
+platform/backend/pom.xml
+platform/backend/README.md
+platform/backend/start-all.ps1
+platform/backend/scripts/
+platform/backend/orgauth-common/
+platform/backend/orgauth-contract/
+platform/backend/orgauth-spi/
+platform/backend/orgauth-core/
+platform/backend/orgauth-org/
+platform/backend/orgauth-assign/
+platform/backend/orgauth-authz/
+platform/backend/orgauth-plugin-host/
+platform/backend/orgauth-mcp/
+platform/backend/orgauth-ai-query/
+platform/backend/orgauth-test/
+platform/backend/orgauth-archtest/
+# 注意：orgauth-license 是商业版，不在清单里（-Pcommercial 构建）
+platform/sql/
+platform/frontend/
+platform/deploy/
+platform/scripts/
+platform/test/
+platform/e2e/
+platform/sdk-java/
+
+platform/docs/01-对外/
+# 运维脚本（备份 / 健康探测 / 指标）
+platform/ops/
+# 版本标记：发布包从公开树构建时用它取版本号（否则回落到 pom 的 1.0.0）
+VERSION
+# 发布说明与已知限制：adopter 需要知道"这一版改了什么、哪里还不能用"
+CHANGELOG.md
+KNOWN-LIMITATIONS.md
+platform/docs/接入指南_30分钟_v1.0.md
+platform/docs/使用说明书_v1.0.md
+platform/docs/使用文档/平台全貌_v1.0.md
+
+samples/
+solutions/
+plugins/
+
+README.md
+COMMERCIAL.md
+PUBLIC_PATHS.txt
+LICENSE
+NOTICE
+TRADEMARK.md
+CONTRIBUTING.md
+SECURITY.md
+OPEN_CORE.md
+.gitignore

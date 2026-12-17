@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.orgauth</groupId>
+        <artifactId>orgauth-backend-parent</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>orgauth-test</artifactId>
+    <name>orgauth-test</name>
+    <description>测试支撑：时态内核单测 + Testcontainers 真 PG 基类</description>
+
+    <!--
+      这个模块的依赖是 compile 而不是 test scope —— 它是"给别人用的测试库"，
+      消费者在自己的 test scope 里引用本模块，本模块再往下传递 junit/assertj/testcontainers。
+      这是 Maven 里 test-jar 之外更简单的一种做法，代价是主代码里能 import junit（靠约束而非编译期）。
+    -->
+    <dependencies>
+        <dependency>
+            <groupId>com.orgauth</groupId>
+            <artifactId>orgauth-common</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>postgresql</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>junit-jupiter</artifactId>
+        </dependency>
+        <!-- AbstractPostgresIT 用 @DynamicPropertySource 把容器地址塞进 Spring 环境 -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-test</artifactId>
+        </dependency>
+    </dependencies>
+</project>

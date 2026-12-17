@@ -1,0 +1,24 @@
+[Unit]
+Description=OrgAuth authz service (orgauth-authz)
+Documentation=file:///opt/orgauth/deploy/README.md
+After=network-online.target
+Wants=network-online.target
+# /check 判定入口；建议在反向代理层限制来源，不要直接暴露公网
+#After=orgauth-assign.service orgauth-org.service
+
+[Service]
+Type=simple
+User=orgauth
+Group=orgauth
+WorkingDirectory=/opt/orgauth
+EnvironmentFile=/etc/orgauth/orgauth.env
+ExecStart=/usr/bin/java $JAVA_OPTS -jar /opt/orgauth/app/orgauth-authz.jar
+Restart=always
+RestartSec=5
+TimeoutStartSec=180
+TimeoutStopSec=30
+LimitNOFILE=65535
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

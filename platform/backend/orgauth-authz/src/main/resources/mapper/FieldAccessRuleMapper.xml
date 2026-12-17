@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  V33 字段级访问规则：/check 的只读查询。
+
+  设计要点：
+  1) 规则属于客户语义（存数据行），本 SQL 不出现任何具体字段名，也不解释 field_pattern。
+  2) 授权对象命中即可：role_id 在本次命中的角色集合中，或 permission_id 在本次命中的
+     权限集合中。两者二选一由表约束保证，这里用 OR 兼容单边。
+  3) 双时态：valid_* 用 asOf（业务时点），transaction_* 用 asKnownAt（认知时点）。
+     少写一条就会用今天的字段口径判历史请求。
+  4) 不 JOIN 进主授权查询：一条角色可能有多条字段规则，JOIN 会放大授权行。
+-->
+<mapper namespace="com.orgauth.authz.infra.FieldAccessRuleMapper">
+
+    <select id="selectApplicableRules"
+            resultType="com.orgauth.authz.infra.FieldAccessRuleRow">
+        SELECT far.resource_type AS resourceType,
+               far.field_pattern AS fieldPattern,
+               far.access        AS access
+        FROM orgauth_authz.field_access_rule far
+        WHERE far.tenant_id = #{tenantId}
+          AND far.resource_type = #{resourceType}
+          AND far.valid_from &lt;= #{asOf}
+          AND far.valid_to    &gt; #{asOf}
+          AND far.transaction_from &lt;= #{asKnownAt}
+          AND far.transaction_to    &gt; #{asKnownAt}
+          <choose>
+            <!-- 两边都为空：没有任何授权对象可匹配。返回空集（=未声明→HIDDEN），
+                 而不是拼出 IN () 让 SQL 报错、把 200 变成 500。 -->
+            <when test="(roleIds == null or roleIds.isEmpty())
+                        and (permissionIds == null or permissionIds.isEmpty())">
+                AND 1 = 0
+            </when>
+            <otherwise>
+                AND (
+                <if test="roleIds != null and roleIds.size() > 0">
+                    far.role_id IN
+                    <foreach collection="roleIds" item="roleId" open="(" separator="," close=")">
+                        #{roleId}
+                    </foreach>
+                </if>
+                <if test="(roleIds != null and roleIds.size() > 0)
+                          and (permissionIds != null and permissionIds.size() > 0)">
+                    OR
+                </if>
+                <if test="permissionIds != null and permissionIds.size() > 0">
+                    far.permission_id IN
+                    <foreach collection="permissionIds" item="permissionId" open="(" separator="," close=")">
+                        #{permissionId}
+                    </foreach>
+                </if>
+                )
+            </otherwise>
+          </choose>
+    </select>
+
+</mapper>

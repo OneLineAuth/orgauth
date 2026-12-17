@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="组织权限底座（OrgAuth）集团组织权限平台控制台" />
+    <!--
+      入口 HTML 绝不缓存：assets 带 hash 且是 immutable 长缓存，一旦 HTML 被缓存，
+      发版后浏览器仍会去请求旧 hash 的 chunk，表现为「好多页面打不开」。
+      nginx 侧已设 no-store，这里再加一道 meta 兜底（防止反代/客户网关改写头）。
+    -->
+    <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+    <title>组织权限底座 OrgAuth · 组织权限控制台</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

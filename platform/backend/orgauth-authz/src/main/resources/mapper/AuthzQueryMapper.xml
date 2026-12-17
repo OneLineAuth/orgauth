@@ -1,0 +1,303 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  鉴权评估 SQL：一条主查询 + 一条路径解析。
+
+  设计要点（TD-007 阶段 5 切换后）：
+  1) 任职/组织层级已改为本 schema 的 authz_*_snapshot；不再跨 schema JOIN。
+     快照保留双时态四列，因此下面所有时间条件保持不变。
+  2) 五张表（snapshot / role_assignment / role / role_permission / permission）
+     全部带"业务时点 + 认识时点"两个时间条件。少写一条就会用今天的权限去判历史。
+  2) role_scope_policy / scope_policy 用 LEFT JOIN：角色可能有权限但没有范围策略，
+     那种情况要由应用层 fail-closed 或按 GLOBAL 处理，不能在 SQL 里悄悄丢掉这行行。
+  3) 认识轴统一用 transaction_from &lt;= :asKnownAt AND transaction_to > :asKnownAt，
+     当调用方没传 as_known_at 时应用层传入 now()，等价于"当前认知"，
+     不需要 <choose> 分支 —— 一条 SQL 同时服务实时判定与审计举证。
+-->
+<mapper namespace="com.orgauth.authz.infra.AuthzQueryMapper">
+
+    <!--
+      授权事实查询的公共投影与联接。两条 select 共用同一份文本，避免
+      "按人取并集"与"按任职取单一会话"的 SQL 各自漂移——契约 v2.0 §2 要求
+      v2 用 carrier/assignment 定位，同时 v1 的按人查询仍被 /auth/me 等路径使用。
+    -->
+    <sql id="grantColumns">
+        SELECT r.role_code            AS roleCode,
+               r.role_id              AS roleId,
+               r.scope_type           AS scopeType,
+               p.permission_code      AS permissionCode,
+               p.permission_id        AS permissionId,
+               sp.policy_id           AS policyId,
+               sp.scope_rule_type     AS scopeRuleType,
+               sp.scope_rule_value::text AS scopeRuleValue,
+               sp.view_id             AS viewId,
+               ra.role_assignment_id  AS roleAssignmentId,
+               ra.time_window::text   AS timeWindow
+    </sql>
+
+    <sql id="grantJoins">
+        FROM orgauth_authz.authz_assignment_snapshot a
+        JOIN orgauth_authz.role_assignment ra
+          ON ra.tenant_id     = a.tenant_id
+         AND ra.carrier_type  = 'ASSIGNMENT'
+         AND ra.carrier_id    = a.assignment_id
+         AND ra.valid_from   &lt;= #{asOf}
+         AND ra.valid_to      &gt; #{asOf}
+         AND ra.transaction_from &lt;= #{asKnownAt}
+         AND ra.transaction_to    &gt; #{asKnownAt}
+        JOIN orgauth_authz.role r
+          ON r.role_id = ra.role_id
+         AND r.tenant_id = a.tenant_id
+         AND r.is_active
+        JOIN orgauth_authz.role_permission rp
+          ON rp.tenant_id = a.tenant_id
+         AND rp.role_id   = r.role_id
+         AND rp.valid_from &lt;= #{asOf}
+         AND rp.valid_to    &gt; #{asOf}
+         AND rp.transaction_from &lt;= #{asKnownAt}
+         AND rp.transaction_to    &gt; #{asKnownAt}
+        JOIN orgauth_authz.permission p
+          ON p.permission_id = rp.permission_id
+         AND p.tenant_id = a.tenant_id
+         AND p.is_active
+        LEFT JOIN orgauth_authz.role_scope_policy rsp
+          ON rsp.tenant_id = a.tenant_id
+         AND rsp.role_id   = r.role_id
+         AND rsp.valid_from &lt;= #{asOf}
+         AND rsp.valid_to    &gt; #{asOf}
+         AND rsp.transaction_from &lt;= #{asKnownAt}
+         AND rsp.transaction_to    &gt; #{asKnownAt}
+         AND (rsp.permission_id IS NULL OR rsp.permission_id = p.permission_id)
+        LEFT JOIN orgauth_authz.scope_policy sp
+          ON sp.policy_id = rsp.policy_id
+         AND sp.tenant_id = a.tenant_id
+         AND sp.is_active
+    </sql>
+
+    <!--
+      v1 语义（不变）：按 party 取该时点全部任职上的授权并集。
+      保留它是为了 /auth/me 等"当前用户能力面"的查询；/check v2 不再走这里。
+    -->
+    <select id="selectGrants" resultType="com.orgauth.authz.infra.AuthzGrantRow">
+        <include refid="grantColumns"/>
+        <include refid="grantJoins"/>
+        WHERE a.tenant_id = #{tenantId}
+          AND a.party_id  = #{partyId}
+          AND p.permission_code = #{permissionCode}
+          AND a.valid_from &lt;= #{asOf}
+          AND a.valid_to    &gt; #{asOf}
+          AND a.transaction_from &lt;= #{asKnownAt}
+          AND a.transaction_to    &gt; #{asKnownAt}
+    </select>
+
+    <!--
+      契约 v2.0 §2/§4-S1：/check 只读 subject_context.assignment_id 这一条任职的授权。
+      多写一个 party_id 条件只是防御（同租户内 assignment_id 已唯一且归属已校验），
+      真正的语义差异是 assignment_id —— 没有它就会退化成多任职并集。
+    -->
+    <select id="selectGrantsByAssignment" resultType="com.orgauth.authz.infra.AuthzGrantRow">
+        <include refid="grantColumns"/>
+        <include refid="grantJoins"/>
+        WHERE a.tenant_id = #{tenantId}
+          AND a.assignment_id = #{assignmentId}
+          AND a.party_id  = #{partyId}
+          AND p.permission_code = #{permissionCode}
+          AND a.valid_from &lt;= #{asOf}
+          AND a.valid_to    &gt; #{asOf}
+          AND a.transaction_from &lt;= #{asKnownAt}
+          AND a.transaction_to    &gt; #{asKnownAt}
+    </select>
+
+    <!--
+      ADR-019 §4：POSITION 源。由会话任职的 position_id 触发，与 ASSIGNMENT 源同维度取并。
+      五段联接与 grantJoins 逐字相同，仅载体谓词不同（carrier_type/carrier_id）；
+      共享 grantJoins 会连带打坏 v1，因此这里复制 + 只改载体谓词是唯一安全形式。
+      上层在 position_id 为空时根本不调用本方法。
+    -->
+    <select id="selectPositionGrantsByAssignment"
+            resultType="com.orgauth.authz.infra.AuthzGrantRow">
+        <include refid="grantColumns"/>
+        FROM orgauth_authz.authz_assignment_snapshot a
+        JOIN orgauth_authz.role_assignment ra
+          ON ra.tenant_id     = a.tenant_id
+         AND ra.carrier_type  = 'POSITION'
+         AND ra.carrier_id    = #{positionId}
+         AND ra.valid_from   &lt;= #{asOf}
+         AND ra.valid_to      &gt; #{asOf}
+         AND ra.transaction_from &lt;= #{asKnownAt}
+         AND ra.transaction_to    &gt; #{asKnownAt}
+        JOIN orgauth_authz.role r
+          ON r.role_id = ra.role_id
+         AND r.tenant_id = a.tenant_id
+         AND r.is_active
+        JOIN orgauth_authz.role_permission rp
+          ON rp.tenant_id = a.tenant_id
+         AND rp.role_id   = r.role_id
+         AND rp.valid_from &lt;= #{asOf}
+         AND rp.valid_to    &gt; #{asOf}
+         AND rp.transaction_from &lt;= #{asKnownAt}
+         AND rp.transaction_to    &gt; #{asKnownAt}
+        JOIN orgauth_authz.permission p
+          ON p.permission_id = rp.permission_id
+         AND p.tenant_id = a.tenant_id
+         AND p.is_active
+        LEFT JOIN orgauth_authz.role_scope_policy rsp
+          ON rsp.tenant_id = a.tenant_id
+         AND rsp.role_id   = r.role_id
+         AND rsp.valid_from &lt;= #{asOf}
+         AND rsp.valid_to    &gt; #{asOf}
+         AND rsp.transaction_from &lt;= #{asKnownAt}
+         AND rsp.transaction_to    &gt; #{asKnownAt}
+         AND (rsp.permission_id IS NULL OR rsp.permission_id = p.permission_id)
+        LEFT JOIN orgauth_authz.scope_policy sp
+          ON sp.policy_id = rsp.policy_id
+         AND sp.tenant_id = a.tenant_id
+         AND sp.is_active
+        WHERE a.tenant_id = #{tenantId}
+          AND a.assignment_id = #{assignmentId}
+          AND a.party_id      = #{partyId}
+          AND a.position_id   = #{positionId}
+          AND a.valid_from &lt;= #{asOf}
+          AND a.valid_to    &gt; #{asOf}
+          AND a.transaction_from &lt;= #{asKnownAt}
+          AND a.transaction_to    &gt; #{asKnownAt}
+          AND p.permission_code = #{permissionCode}
+    </select>
+
+    <!-- ADR-009：path 的 label 是 org_unit_id，org_code 不进 ltree -->
+    <select id="selectOrgPath" resultType="string">
+        SELECT h.path::text
+        FROM orgauth_authz.authz_org_path_snapshot h
+        WHERE h.tenant_id = #{tenantId}
+          AND h.view_id = #{viewId}
+          AND h.child_id = #{orgUnitId}
+          AND h.transaction_from &lt;= #{asKnownAt}
+          AND h.transaction_to    &gt; #{asKnownAt}
+          <!-- 为什么 valid 轴必须用 asOf：这里要的是"as_of 那一刻"该组织挂在哪条路径下；
+               缺了 valid 轴，就会把组织后来迁走的路径当成历史事实，历史回放的 UNDER 范围整段错位。 -->
+          AND h.valid_from &lt;= #{asOf}
+          AND h.valid_to    &gt; #{asOf}
+        ORDER BY h.version_no DESC
+        LIMIT 1
+    </select>
+
+    <!-- B8：策略版本号，供 SDK 缓存失效与决策日志复现 -->
+    <select id="selectPolicyVersion" resultType="java.lang.Integer">
+        SELECT policy_version
+        FROM orgauth_core.tenant
+        WHERE tenant_id = #{tenantId}
+    </select>
+
+    <select id="selectViewId" resultType="string">
+        SELECT view_id
+        FROM orgauth_authz.authz_org_view_snapshot
+        WHERE tenant_id = #{tenantId} AND view_code = #{viewCode} AND is_active
+        LIMIT 1
+    </select>
+
+    <select id="selectSubtreeOrgIds" resultType="string">
+        SELECT h.child_id
+        FROM orgauth_authz.authz_org_path_snapshot h
+        WHERE h.tenant_id = #{tenantId}
+          AND h.view_id = #{viewId}
+          AND h.transaction_from &lt;= #{asKnownAt}
+          AND h.transaction_to    &gt; #{asKnownAt}
+          <!-- 为什么 valid 轴必须用 asOf：子树形状是 as_of 时点的业务事实；
+               误绑 asKnownAt 会让"当时看得见哪些组织"随认知时点漂移，同一个 as_of 回放两次得到不同答案。 -->
+          AND h.valid_from &lt;= #{asOf}
+          AND h.valid_to    &gt; #{asOf}
+          AND h.path &lt;@ #{path}::ltree
+        ORDER BY h.depth, h.child_id
+    </select>
+
+    <select id="selectAllOrgIds" resultType="string">
+        SELECT h.child_id
+        FROM orgauth_authz.authz_org_path_snapshot h
+        WHERE h.tenant_id = #{tenantId}
+          AND h.view_id = #{viewId}
+          AND h.transaction_from &lt;= #{asKnownAt}
+          AND h.transaction_to    &gt; #{asKnownAt}
+          <!-- 为什么 valid 轴必须用 asOf：同 selectSubtreeOrgIds——全量组织清单也必须按 as_of 的业务状态取，
+               否则历史回放会把 as_of 之后才成立的组织算进可见范围，等于提前泄露未来结构。 -->
+          AND h.valid_from &lt;= #{asOf}
+          AND h.valid_to    &gt; #{asOf}
+        ORDER BY h.depth, h.child_id
+    </select>
+
+    <select id="selectOrgEdges" resultType="map">
+        SELECT h.child_id AS org_unit_id, h.parent_id
+        FROM orgauth_authz.authz_org_path_snapshot h
+        WHERE h.tenant_id = #{tenantId}
+          AND h.view_id = #{viewId}
+          AND h.transaction_from &lt;= #{asKnownAt}
+          AND h.transaction_to    &gt; #{asKnownAt}
+          <!-- 为什么 valid 轴必须用 asOf：组织边是"as_of 当时"的结构。
+               S7 决议：本查询参数化收 asOf，但 org-snapshot 接口仍固定传 now()，不对外暴露时点。 -->
+          AND h.valid_from &lt;= #{asOf}
+          AND h.valid_to    &gt; #{asOf}
+        ORDER BY h.depth, h.child_id
+    </select>
+
+
+    <!-- visible-orgs：按人取授权，ASSIGNMENT 与 POSITION 两种载体取并 -->
+    <select id="selectGrantsIncludingPositions" resultType="com.orgauth.authz.infra.AuthzGrantRow">
+        <include refid="grantColumns"/>
+        FROM orgauth_authz.authz_assignment_snapshot a
+        JOIN orgauth_authz.role_assignment ra
+          ON ra.tenant_id     = a.tenant_id
+         AND ((ra.carrier_type = 'ASSIGNMENT' AND ra.carrier_id = a.assignment_id)
+           OR (ra.carrier_type = 'POSITION' AND a.position_id IS NOT NULL AND ra.carrier_id = a.position_id))
+         AND ra.valid_from   &lt;= #{asOf}
+         AND ra.valid_to      > #{asOf}
+         AND ra.transaction_from &lt;= #{asKnownAt}
+         AND ra.transaction_to    > #{asKnownAt}
+        JOIN orgauth_authz.role r
+          ON r.role_id = ra.role_id
+         AND r.tenant_id = a.tenant_id
+         AND r.is_active
+        JOIN orgauth_authz.role_permission rp
+          ON rp.tenant_id = a.tenant_id
+         AND rp.role_id   = r.role_id
+         AND rp.valid_from &lt;= #{asOf}
+         AND rp.valid_to    > #{asOf}
+         AND rp.transaction_from &lt;= #{asKnownAt}
+         AND rp.transaction_to    > #{asKnownAt}
+        JOIN orgauth_authz.permission p
+          ON p.permission_id = rp.permission_id
+         AND p.tenant_id = a.tenant_id
+         AND p.is_active
+        LEFT JOIN orgauth_authz.role_scope_policy rsp
+          ON rsp.tenant_id = a.tenant_id
+         AND rsp.role_id   = r.role_id
+         AND rsp.valid_from &lt;= #{asOf}
+         AND rsp.valid_to    > #{asOf}
+         AND rsp.transaction_from &lt;= #{asKnownAt}
+         AND rsp.transaction_to    > #{asKnownAt}
+         AND (rsp.permission_id IS NULL OR rsp.permission_id = p.permission_id)
+        LEFT JOIN orgauth_authz.scope_policy sp
+          ON sp.policy_id = rsp.policy_id
+         AND sp.tenant_id = a.tenant_id
+         AND sp.is_active
+        WHERE a.tenant_id = #{tenantId}
+          AND a.party_id  = #{partyId}
+          AND p.permission_code = #{permissionCode}
+          AND a.valid_from &lt;= #{asOf}
+          AND a.valid_to    > #{asOf}
+          AND a.transaction_from &lt;= #{asKnownAt}
+          AND a.transaction_to    > #{asKnownAt}
+    </select>
+
+    <select id="selectCollectionOrgIds" resultType="string">
+        SELECT DISTINCT m.org_unit_id
+        FROM orgauth_authz.authz_collection c
+        JOIN orgauth_authz.authz_collection_member_snapshot m
+          ON m.tenant_id = c.tenant_id
+         AND m.collection_id = c.collection_id
+         AND m.collection_version = c.current_version
+        WHERE c.tenant_id = #{tenantId}
+          AND c.collection_id = #{collectionId}
+          AND c.is_active
+        ORDER BY m.org_unit_id
+    </select>
+</mapper>

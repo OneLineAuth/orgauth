@@ -1,0 +1,1402 @@
+{
+  "suite": "orgauth-authz-golden-cases",
+  "version": "2.0.1",
+  "status": "ALIGNED-TO-CODE-2026-11-13",
+  "ruling_ref": "platform/docs/裁决/Gate1-QA裁决单_v1.0.md (Q1-Q6)",
+  "generated_at": "2026-11-05",
+  "aligned_at": "2026-11-13",
+  "purpose": "Phase 3 验收基准：/check 判定与 row_filters 的黄金用例。v2.0 以 AuthorizationAppService 的实际分支为唯一真相，并由 AuthorizationGoldenCasesTest 参数化回放。",
+  "aligned_against": [
+    "AuthorizationAppService.doCheck() 的 decision/reason 分支",
+    "AuthorizationAppService.requireResourceOrgId / requireBodyTenantMatchesToken 的 4xx 分支",
+    "CheckDtos.Request / Response / RowFilter",
+    "AuthzQueryMapper.selectGrants / selectOrgPath 的返回形态"
+  ],
+  "test_binding": {
+    "test_class": "platform/backend/orgauth-authz/src/test/java/com/orgauth/authz/app/AuthorizationGoldenCasesTest.java",
+    "driver": "参数化：逐条构造 CheckDtos.Request → AuthorizationAppService.check → 200 断言 decision + reason 前缀（row_filters 有期望时按集合断言）；4xx（http_status>=400）断言抛 BizException 的具体 error_code 与 HTTP 状态，不吞异常",
+    "grant_driver": "cases[].effective_role_ids：声明该 as_of/as_known_at 下 mapper.selectGrants 应返回哪些角色的授权行；测试按 fixture.roles / fixture.scope_policies 展开成 AuthzGrantRow",
+    "org_path_driver": "fixture.org_units 的 parent 链推导路径，作为 selectOrgPath 的桩返回值"
+  },
+  "source_refs": {
+    "contract": "OrgAuth_Architecture_Design_v1.3.md §6.1（/check 请求/响应体）",
+    "scope_semantics": "OrgAuth_Architecture_Design_v1.3.md §4.2（scope_type / scope_rule_type）+ 图 3.2 权限域",
+    "temporal": "OrgAuth_DDL冻结包_列可变性与约束清单_v1.0-RC1.md §8（双时态谓词 / 缺省规则）",
+    "fail_closed": "OrgAuth_Architecture_Design_v1.3.md §6.1（context_attributes 缺失 → Fail-closed）",
+    "uat": "OrgAuth平台_项目启动与交付包_v1.3.md §七（UAT 9 条）"
+  },
+  "contract": {
+    "endpoint": "POST /api/v1/check",
+    "headers": {
+      "Authorization": "Bearer <OAuth2_Token>",
+      "note": "v1.3 明确：严禁在 body 里明文传 party_id 作为身份凭据；principal.party_id 只是被查询对象，身份由 token 决定"
+    },
+    "request_fields": [
+      "tenant_id",
+      "principal.party_id",
+      "action",
+      "resource.type",
+      "resource.id",
+      "resource.context_attributes",
+      "context.as_of",
+      "context.as_known_at"
+    ],
+    "response_fields": [
+      "decision",
+      "row_filters",
+      "reason",
+      "policy_version"
+    ],
+    "decision_enum": [
+      "ALLOW",
+      "DENY",
+      "ERROR"
+    ],
+    "row_filter_ops": [
+      "ALL",
+      "IN",
+      "UNDER",
+      "EQ"
+    ],
+    "row_filter_ops_reserved": [
+      "UNDER_STRICT"
+    ],
+    "row_filter_dsl": {
+      "ALL": {
+        "value_type": "null",
+        "meaning": "不限制；必须显式返回 [{field:'*',op:'ALL',value:null}]，禁止用空数组表达"
+      },
+      "IN": {
+        "value_type": "string[] (<=5000)",
+        "meaning": "字段值属于集合；由 SDK 的 expandFilter() 从 UNDER 展开，OrgAuth不预先展开"
+      },
+      "UNDER": {
+        "value_type": "string (ltree 路径)",
+        "meaning": "路径前缀包含，含根节点自身（本部门及下属）；严格子集用保留操作符 UNDER_STRICT"
+      },
+      "EQ": {
+        "value_type": "string",
+        "meaning": "精确相等；SELF 使用 owner_party_id"
+      }
+    },
+    "empty_row_filters_semantics": "空数组只表示'该动作不需要行级过滤'或 DENY 时无意义；不得表示'全部可见'。",
+    "row_filters_canonical_order": "按命中的 scope_policy.policy_id 升序去重；GLOBAL(ALL) 命中时返回 [{field:'*',op:'ALL',value:null}]。",
+    "row_filters_canonical_order_status": "代码未实现排序：LinkedHashMap 按 mapper 返回顺序写入，selectGrants 无 ORDER BY；黄金用例只按集合断言 row_filters。",
+    "error_semantics": "请求缺陷（缺 context_attributes.org_id → 400 TS-AUTHZ-1001；body tenant_id 与令牌租户不符 → 403 TS-AUTH-1002；as_known_at > now() → 400 TS-AUTHZ-1004 等）一律抛 BizException，不返回 200 DENY；用例以 expected.error_code + expected.http_status 断言具体码与状态。",
+    "custom_expression_rule": "CUSTOM_EXPRESSION 的 SpEL 求值结果必须归约成 ALL/IN/UNDER/EQ 四种之一，禁止把原始表达式透出给调用方。",
+    "custom_expression_status": "代码未实现 CUSTOM_EXPRESSION/SpEL：命中即 DENY + POLICY_UNSUPPORTED（fail-closed），不会求值表达式，也不会产出 translated_filter。",
+    "reason_codes": [
+      "NO_GRANT",
+      "CONTEXT_INCOMPLETE",
+      "SELF_ATTR_MISSING",
+      "POLICY_UNSUPPORTED",
+      "POLICY_MALFORMED",
+      "ORG_TREE_UNRESOLVED",
+      "NO_SCOPE_POLICY",
+      "NO_ROW_SCOPE",
+      "BATCH_ERROR: ",
+      "EXPLICIT_DENY: "
+    ],
+    "temporal_defaults": {
+      "as_of_missing": "= now()",
+      "as_known_at_missing": "不限制（等价 transaction_to = infinity）",
+      "as_known_at_without_as_of": "400（无业务意义）",
+      "as_known_at_greater_than_now": "400（不能预知未来）"
+    }
+  },
+  "fixture": {
+    "tenants": [
+      "T001",
+      "T002"
+    ],
+    "legal_entities": {
+      "LE-A": "A公司（T001）",
+      "LE-B": "B公司（T001，独立法人）"
+    },
+    "org_views": {
+      "V_ADMIN": {
+        "view_code": "ADMIN",
+        "allowed_org_natures": [
+          "EMPLOYMENT"
+        ],
+        "membership_carrier": "ASSIGNMENT"
+      },
+      "V_MATRIX": {
+        "view_code": "MATRIX",
+        "allowed_org_natures": [
+          "EMPLOYMENT",
+          "HYBRID",
+          "VIRTUAL"
+        ],
+        "membership_carrier": "BOTH"
+      },
+      "V_VIRTUAL": {
+        "view_code": "VIRTUAL",
+        "allowed_org_natures": [
+          "VIRTUAL"
+        ],
+        "membership_carrier": "ORG_MEMBERSHIP"
+      }
+    },
+    "org_units": {
+      "OU-GROUP": {
+        "name": "集团总部",
+        "org_nature": "EMPLOYMENT",
+        "legal_entity_id": "LE-A",
+        "parent": null
+      },
+      "OU-SALES": {
+        "name": "销售中心",
+        "org_nature": "EMPLOYMENT",
+        "legal_entity_id": "LE-A",
+        "parent": "OU-GROUP"
+      },
+      "OU-SALES-EAST": {
+        "name": "华东销售部",
+        "org_nature": "EMPLOYMENT",
+        "legal_entity_id": "LE-A",
+        "parent": "OU-SALES"
+      },
+      "OU-SALES-WEST": {
+        "name": "华西销售部",
+        "org_nature": "EMPLOYMENT",
+        "legal_entity_id": "LE-A",
+        "parent": "OU-SALES"
+      },
+      "OU-FIN": {
+        "name": "财务部",
+        "org_nature": "EMPLOYMENT",
+        "legal_entity_id": "LE-A",
+        "parent": "OU-GROUP"
+      },
+      "OU-BRANCH-B": {
+        "name": "B分公司",
+        "org_nature": "EMPLOYMENT",
+        "legal_entity_id": "LE-B",
+        "parent": "OU-GROUP"
+      },
+      "OU-COM-IT": {
+        "name": "IT治理委员会",
+        "org_nature": "VIRTUAL",
+        "legal_entity_id": null,
+        "parent": null
+      },
+      "OU-COM-RISK": {
+        "name": "风险委员会",
+        "org_nature": "HYBRID",
+        "legal_entity_id": null,
+        "parent": null
+      }
+    },
+    "parties": {
+      "P-001": "张三",
+      "P-002": "李四",
+      "P-003": "王五",
+      "P-004": "赵六",
+      "P-005": "钱七",
+      "P-006": "周八",
+      "P-101": "T002 外部用户"
+    },
+    "assignments": {
+      "A-001": {
+        "party_id": "P-001",
+        "org_unit_id": "OU-SALES-EAST",
+        "is_primary": true,
+        "org_nature": "EMPLOYMENT",
+        "valid_from": "2024-01-01",
+        "valid_to": null
+      },
+      "A-002": {
+        "party_id": "P-002",
+        "org_unit_id": "OU-SALES-EAST",
+        "is_primary": true,
+        "org_nature": "EMPLOYMENT",
+        "valid_from": "2024-01-01",
+        "valid_to": null
+      },
+      "A-003": {
+        "party_id": "P-003",
+        "org_unit_id": "OU-FIN",
+        "is_primary": true,
+        "org_nature": "EMPLOYMENT",
+        "valid_from": "2024-01-01",
+        "valid_to": null
+      },
+      "A-005": {
+        "party_id": "P-005",
+        "org_unit_id": "OU-BRANCH-B",
+        "is_primary": true,
+        "org_nature": "EMPLOYMENT",
+        "valid_from": "2024-01-01",
+        "valid_to": null
+      },
+      "A-006": {
+        "party_id": "P-006",
+        "org_unit_id": "OU-SALES-EAST",
+        "is_primary": true,
+        "org_nature": "EMPLOYMENT",
+        "valid_from": "2024-01-01",
+        "valid_to": null
+      }
+    },
+    "memberships": {
+      "M-004": {
+        "party_id": "P-004",
+        "org_unit_id": "OU-COM-IT",
+        "member_role": "CHAIR",
+        "valid_from": "2024-01-01",
+        "valid_to": "2024-09-30"
+      },
+      "M-006": {
+        "party_id": "P-006",
+        "org_unit_id": "OU-COM-RISK",
+        "member_role": "MEMBER",
+        "valid_from": "2024-01-01",
+        "valid_to": null
+      }
+    },
+    "roles": {
+      "R_MANAGER": {
+        "scope_type": "ORG",
+        "permissions": [
+          "order:read",
+          "order:delete",
+          "expense:approve"
+        ]
+      },
+      "R_GLOBAL_AUDITOR": {
+        "scope_type": "GLOBAL",
+        "permissions": [
+          "audit:read"
+        ]
+      },
+      "R_SELF": {
+        "scope_type": "ORG",
+        "permissions": [
+          "expense:submit"
+        ]
+      },
+      "R_FIN": {
+        "scope_type": "ORG",
+        "permissions": [
+          "invoice:read"
+        ]
+      },
+      "R_COMMITTEE": {
+        "scope_type": "VIRTUAL_ORG",
+        "permissions": [
+          "committee:read"
+        ]
+      },
+      "R_WEST_LEAD": {
+        "scope_type": "ORG",
+        "permissions": [
+          "order:read"
+        ]
+      },
+      "R_SALES_DOC": {
+        "scope_type": "ORG",
+        "permissions": [
+          "doc:read"
+        ]
+      },
+      "R_RISK_DOC": {
+        "scope_type": "ORG",
+        "permissions": [
+          "doc:read"
+        ]
+      },
+      "R_HR_LE_B": {
+        "scope_type": "ORG",
+        "permissions": [
+          "hr:read"
+        ]
+      },
+      "R_BRANCH_LEAD": {
+        "scope_type": "ORG",
+        "permissions": [
+          "order:read"
+        ]
+      }
+    },
+    "scope_policies": {
+      "PS-001": {
+        "role_id": "R_MANAGER",
+        "scope_rule_type": "ORG_TREE",
+        "scope_rule_value": {
+          "org_unit_id": "OU-GROUP"
+        },
+        "view_id": "V_ADMIN"
+      },
+      "PS-002": {
+        "role_id": "R_GLOBAL_AUDITOR",
+        "scope_rule_type": "ALL",
+        "scope_rule_value": {},
+        "view_id": null
+      },
+      "PS-003": {
+        "role_id": "R_SELF",
+        "scope_rule_type": "SELF",
+        "scope_rule_value": {
+          "principal_field": "owner_party_id"
+        },
+        "view_id": null
+      },
+      "PS-004": {
+        "role_id": "R_FIN",
+        "scope_rule_type": "CUSTOM_EXPRESSION",
+        "scope_rule_value": {
+          "expression": "org_unit.ext.cost_center == resource.context_attributes.cost_center and org_unit.ext.le_code == 'LE-A'",
+          "translated_filter": {
+            "field": "cost_center",
+            "op": "EQ",
+            "value": "CC-100"
+          }
+        },
+        "view_id": "V_ADMIN"
+      },
+      "PS-005": {
+        "role_id": "R_COMMITTEE",
+        "scope_rule_type": "ORG_TREE",
+        "scope_rule_value": {
+          "org_unit_id": "OU-COM-IT"
+        },
+        "view_id": "V_VIRTUAL"
+      },
+      "PS-006": {
+        "role_id": "R_WEST_LEAD",
+        "scope_rule_type": "ORG_TREE",
+        "scope_rule_value": {
+          "org_unit_id": "OU-SALES-WEST"
+        },
+        "view_id": "V_ADMIN"
+      },
+      "PS-007": {
+        "role_id": "R_SALES_DOC",
+        "scope_rule_type": "ORG_TREE",
+        "scope_rule_value": {
+          "org_unit_id": "OU-SALES"
+        },
+        "view_id": "V_ADMIN"
+      },
+      "PS-008": {
+        "role_id": "R_RISK_DOC",
+        "scope_rule_type": "ORG_TREE",
+        "scope_rule_value": {
+          "org_unit_id": "OU-COM-RISK"
+        },
+        "view_id": "V_MATRIX"
+      },
+      "PS-009": {
+        "role_id": "R_BRANCH_LEAD",
+        "scope_rule_type": "ORG_TREE",
+        "scope_rule_value": {
+          "org_unit_id": "OU-BRANCH-B"
+        },
+        "view_id": "V_ADMIN"
+      },
+      "PS-010": {
+        "role_id": "R_HR_LE_B",
+        "scope_rule_type": "ORG_TREE",
+        "scope_rule_value": {
+          "org_unit_id": "OU-BRANCH-B"
+        },
+        "view_id": "V_ADMIN"
+      }
+    },
+    "role_assignments": {
+      "RA-01": {
+        "role_id": "R_MANAGER",
+        "carrier_type": "ASSIGNMENT",
+        "carrier_id": "A-001",
+        "valid_from": "2024-06-01",
+        "valid_to": null
+      },
+      "RA-02": {
+        "role_id": "R_GLOBAL_AUDITOR",
+        "carrier_type": "ASSIGNMENT",
+        "carrier_id": "A-001",
+        "valid_from": "2024-01-01",
+        "valid_to": null
+      },
+      "RA-03": {
+        "role_id": "R_SELF",
+        "carrier_type": "ASSIGNMENT",
+        "carrier_id": "A-002",
+        "valid_from": "2024-01-01",
+        "valid_to": null
+      },
+      "RA-04": {
+        "role_id": "R_FIN",
+        "carrier_type": "ASSIGNMENT",
+        "carrier_id": "A-003",
+        "valid_from": "2024-01-01",
+        "valid_to": null
+      },
+      "RA-05": {
+        "role_id": "R_COMMITTEE",
+        "carrier_type": "ORG_MEMBERSHIP",
+        "carrier_id": "M-004",
+        "valid_from": "2024-01-01",
+        "valid_to": null
+      },
+      "RA-06": {
+        "role_id": "R_WEST_LEAD",
+        "carrier_type": "ASSIGNMENT",
+        "carrier_id": "A-005",
+        "valid_from": "2024-01-01",
+        "valid_to": null
+      },
+      "RA-07": {
+        "role_id": "R_SALES_DOC",
+        "carrier_type": "ASSIGNMENT",
+        "carrier_id": "A-006",
+        "valid_from": "2024-01-01",
+        "valid_to": null
+      },
+      "RA-08": {
+        "role_id": "R_RISK_DOC",
+        "carrier_type": "ORG_MEMBERSHIP",
+        "carrier_id": "M-006",
+        "valid_from": "2024-01-01",
+        "valid_to": null
+      },
+      "RA-09": {
+        "role_id": "R_HR_LE_B",
+        "carrier_type": "ASSIGNMENT",
+        "carrier_id": "A-005",
+        "valid_from": "2024-06-01",
+        "valid_to": "2024-12-31",
+        "transaction_from": "2024-06-15",
+        "note": "迟到录入：业务 6/1 生效，6/15 才写入（用于 as_known_at 举证）"
+      },
+      "RA-10": {
+        "role_id": "R_BRANCH_LEAD",
+        "carrier_type": "ASSIGNMENT",
+        "carrier_id": "A-005",
+        "valid_from": "2024-01-01",
+        "valid_to": null
+      }
+    }
+  },
+  "cases": [
+    {
+      "case_id": "TS-AUTHZ-001",
+      "title": "ORG_TREE：本部门命中，返回 UNDER 行过滤",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-001",
+        "assignment_id": "A-001",
+        "roles": [
+          "R_MANAGER"
+        ]
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-1001",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "row_filters": [
+          {
+            "field": "org_path",
+            "op": "UNDER",
+            "value": "OU-GROUP"
+          }
+        ],
+        "http_status": 200,
+        "reason_prefix": "Role:"
+      },
+      "effective_role_ids": [
+        "R_MANAGER"
+      ],
+      "focus": "ORG_TREE 的 UNDER 语义 + 行过滤形态；principal 的角色来自主职载体(ASSIGNMENT)"
+    },
+    {
+      "case_id": "TS-AUTHZ-002",
+      "title": "ORG_TREE：同子树兄弟部门也应放行",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-001",
+        "assignment_id": "A-001",
+        "roles": [
+          "R_MANAGER"
+        ]
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-1002",
+        "context_attributes": {
+          "org_id": "OU-FIN"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "row_filters": [
+          {
+            "field": "org_path",
+            "op": "UNDER",
+            "value": "OU-GROUP"
+          }
+        ],
+        "http_status": 200,
+        "reason_prefix": "Role:"
+      },
+      "effective_role_ids": [
+        "R_MANAGER"
+      ],
+      "focus": "子树包含（不是仅本部门）；防止把 ORG_TREE 实现成 EQ"
+    },
+    {
+      "case_id": "TS-AUTHZ-003",
+      "title": "跨法人：B分公司仍在行政子树内 → 按代码现状放行（法人裁剪未实现）",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-001",
+        "assignment_id": "A-001",
+        "roles": [
+          "R_MANAGER",
+          "R_GLOBAL_AUDITOR"
+        ]
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-1003",
+        "context_attributes": {
+          "org_id": "OU-BRANCH-B"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "row_filters": [
+          {
+            "field": "org_path",
+            "op": "UNDER",
+            "value": "OU-GROUP"
+          }
+        ],
+        "http_status": 200,
+        "reason_prefix": "Role:"
+      },
+      "effective_role_ids": [
+        "R_MANAGER"
+      ],
+      "focus": "代码的 ORG_TREE 只在视图内按子树解析，没有按 legal_entity 裁剪的逻辑；本用例把\"不裁剪\"固化为现状。法人裁剪是否要做仍是未裁决项（O1），不能拿本用例当合规承诺。"
+    },
+    {
+      "case_id": "TS-AUTHZ-004",
+      "title": "GLOBAL 与 ORG 叠加：GLOBAL 命中时显式返回 ALL（不限制）",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-001",
+        "assignment_id": "A-001",
+        "roles": [
+          "R_MANAGER",
+          "R_GLOBAL_AUDITOR"
+        ]
+      },
+      "action": "audit:read",
+      "resource": {
+        "type": "audit_record",
+        "id": "AU-9001",
+        "context_attributes": {
+          "org_id": "OU-BRANCH-B"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "row_filters": [
+          {
+            "field": "*",
+            "op": "ALL",
+            "value": null
+          }
+        ],
+        "http_status": 200,
+        "reason_prefix": "Role:"
+      },
+      "effective_role_ids": [
+        "R_GLOBAL_AUDITOR"
+      ],
+      "focus": "Q5 裁决：'无行级限制'必须显式返回 [{field:'*',op:'ALL',value:null}]，空数组只表示'不适用'"
+    },
+    {
+      "case_id": "TS-AUTHZ-005",
+      "title": "context_attributes 缺 org_id → 400 TS-AUTHZ-1001（请求缺陷，不是 200 DENY）",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-001",
+        "assignment_id": "A-001",
+        "roles": [
+          "R_MANAGER"
+        ]
+      },
+      "action": "order:delete",
+      "resource": {
+        "type": "order",
+        "id": "ORD-1004",
+        "context_attributes": {}
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "ERROR",
+        "row_filters": [],
+        "http_status": 400,
+        "error_code": "TS-AUTHZ-1001"
+      },
+      "effective_role_ids": [],
+      "focus": "契约 v2.0 §1/M8 / §7：缺 resource.context_attributes.org_id 是请求缺陷，requireResourceOrgId 抛 BizException TS-AUTHZ-1001（400），不是 200 DENY；4xx 走统一错误信封，reason_prefix 不适用。"
+    },
+    {
+      "case_id": "TS-AUTHZ-006",
+      "title": "无功能权限：有数据范围但没有该 action 的 permission",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-001",
+        "assignment_id": "A-001",
+        "roles": [
+          "R_MANAGER"
+        ]
+      },
+      "action": "finance:approve",
+      "resource": {
+        "type": "voucher",
+        "id": "VCH-3001",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "DENY",
+        "row_filters": [],
+        "http_status": 200,
+        "reason_prefix": "NO_GRANT"
+      },
+      "effective_role_ids": [],
+      "focus": "RBAC 先判功能权限、再算数据范围；不能因为 ORG 范围命中就放行任意 action"
+    },
+    {
+      "case_id": "TS-AUTHZ-007",
+      "title": "as_of 历史时点：角色 2024-06-01 才生效，查 2024-01-01 必须 DENY",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-001",
+        "assignment_id": "A-001",
+        "roles": [
+          "R_MANAGER"
+        ]
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-1005",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": "2024-01-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "DENY",
+        "row_filters": [],
+        "http_status": 200,
+        "reason_prefix": "NO_GRANT"
+      },
+      "effective_role_ids": [],
+      "focus": "role_assignment 必须双时态生效判定（valid_from <= as_of < valid_to）"
+    },
+    {
+      "case_id": "TS-AUTHZ-008",
+      "title": "SELF：资源归属人就是本人 → ALLOW + EQ 行过滤",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-002",
+        "assignment_id": "A-002",
+        "roles": [
+          "R_SELF"
+        ]
+      },
+      "action": "expense:submit",
+      "resource": {
+        "type": "expense",
+        "id": "E-2001",
+        "context_attributes": {
+          "owner_party_id": "P-002",
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "row_filters": [
+          {
+            "field": "owner_party_id",
+            "op": "EQ",
+            "value": "P-002"
+          }
+        ],
+        "http_status": 200,
+        "reason_prefix": "Role:"
+      },
+      "effective_role_ids": [
+        "R_SELF"
+      ],
+      "focus": "Q6 裁决：SELF 的落点是 context_attributes.owner_party_id（字段名由接入方在注册资源类型时声明）；OrgAuth只输出 EQ 过滤"
+    },
+    {
+      "case_id": "TS-AUTHZ-009",
+      "title": "SELF：资源归他人时代码仍 ALLOW，只输出 EQ(owner_party_id=他人) 过滤",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-002",
+        "assignment_id": "A-002",
+        "roles": [
+          "R_SELF"
+        ]
+      },
+      "action": "expense:submit",
+      "resource": {
+        "type": "expense",
+        "id": "E-2002",
+        "context_attributes": {
+          "owner_party_id": "P-003",
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "row_filters": [
+          {
+            "field": "owner_party_id",
+            "op": "EQ",
+            "value": "P-003"
+          }
+        ],
+        "http_status": 200,
+        "reason_prefix": "Role:"
+      },
+      "effective_role_ids": [
+        "R_SELF"
+      ],
+      "focus": "代码的 SELF 分支只校验 owner_party_id 是否存在并输出 EQ，从不与 principal.party_id 比对；本用例按代码现状断言 ALLOW。这是越权隐患：调用方若按该 EQ 查询，P-002 会看到 P-003 的单据。列为待修产品缺陷，不能当合规承诺。"
+    },
+    {
+      "case_id": "TS-AUTHZ-010",
+      "title": "同部门但没有功能权限 → DENY",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-002",
+        "assignment_id": "A-002",
+        "roles": [
+          "R_SELF"
+        ]
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-1006",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "DENY",
+        "row_filters": [],
+        "http_status": 200,
+        "reason_prefix": "NO_GRANT"
+      },
+      "effective_role_ids": [],
+      "focus": "权限判定与'人能看见同部门'是两件事"
+    },
+    {
+      "case_id": "TS-AUTHZ-011",
+      "title": "CUSTOM_EXPRESSION：代码未实现 SpEL → fail-closed DENY",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-003",
+        "assignment_id": "A-003",
+        "roles": [
+          "R_FIN"
+        ]
+      },
+      "action": "invoice:read",
+      "resource": {
+        "type": "invoice",
+        "id": "INV-4001",
+        "context_attributes": {
+          "cost_center": "CC-100",
+          "org_id": "OU-FIN"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "DENY",
+        "row_filters": [],
+        "http_status": 200,
+        "reason_prefix": "POLICY_UNSUPPORTED"
+      },
+      "effective_role_ids": [
+        "R_FIN"
+      ],
+      "focus": "规则类型不在代码的 switch 白名单里 → 直接 DENY + POLICY_UNSUPPORTED；不读 context_attributes，也不产出 translated_filter。"
+    },
+    {
+      "case_id": "TS-AUTHZ-012",
+      "title": "CUSTOM_EXPRESSION：表达式求值未实现，真假都不求值 → POLICY_UNSUPPORTED",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-003",
+        "assignment_id": "A-003",
+        "roles": [
+          "R_FIN"
+        ]
+      },
+      "action": "invoice:read",
+      "resource": {
+        "type": "invoice",
+        "id": "INV-4002",
+        "context_attributes": {
+          "cost_center": "CC-999",
+          "org_id": "OU-FIN"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "DENY",
+        "row_filters": [],
+        "http_status": 200,
+        "reason_prefix": "POLICY_UNSUPPORTED"
+      },
+      "effective_role_ids": [
+        "R_FIN"
+      ],
+      "focus": "代码不会求值 SpEL，因此\"表达式为假\"与\"表达式为真\"同一条路径；等 SpEL 实现后本用例才有独立语义。"
+    },
+    {
+      "case_id": "TS-AUTHZ-013",
+      "title": "CUSTOM_EXPRESSION：缺 cost_center 也走 POLICY_UNSUPPORTED（未到求值）",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-003",
+        "assignment_id": "A-003",
+        "roles": [
+          "R_FIN"
+        ]
+      },
+      "action": "invoice:read",
+      "resource": {
+        "type": "invoice",
+        "id": "INV-4003",
+        "context_attributes": {
+          "org_id": "OU-FIN"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "DENY",
+        "row_filters": [],
+        "http_status": 200,
+        "reason_prefix": "POLICY_UNSUPPORTED"
+      },
+      "effective_role_ids": [
+        "R_FIN"
+      ],
+      "focus": "缺 cost_center 时同样先命中 POLICY_UNSUPPORTED；\"缺变量 → 拒绝\"的独立断言要等 SpEL 实现。"
+    },
+    {
+      "case_id": "TS-AUTHZ-014",
+      "title": "虚拟组织成员：carrier=ORG_MEMBERSHIP 的 VIRTUAL_ORG 角色命中",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-004",
+        "membership_id": "M-004",
+        "roles": [
+          "R_COMMITTEE"
+        ]
+      },
+      "action": "committee:read",
+      "resource": {
+        "type": "committee_doc",
+        "id": "CD-5001",
+        "context_attributes": {
+          "org_id": "OU-COM-IT"
+        }
+      },
+      "context": {
+        "as_of": "2024-06-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "row_filters": [
+          {
+            "field": "org_path",
+            "op": "UNDER",
+            "value": "OU-COM-IT"
+          }
+        ],
+        "http_status": 200,
+        "reason_prefix": "Role:"
+      },
+      "effective_role_ids": [
+        "R_COMMITTEE"
+      ],
+      "focus": "虚拟组织成员没有 assignment，角色载体是 org_membership —— /check 必须先解析载体再展开策略"
+    },
+    {
+      "case_id": "TS-AUTHZ-015",
+      "title": "成员关系失效后：as_of 落在失效日之后 → DENY（无幽灵权限，B3 T7）",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-004",
+        "membership_id": "M-004",
+        "roles": [
+          "R_COMMITTEE"
+        ]
+      },
+      "action": "committee:read",
+      "resource": {
+        "type": "committee_doc",
+        "id": "CD-5001",
+        "context_attributes": {
+          "org_id": "OU-COM-IT"
+        }
+      },
+      "context": {
+        "as_of": "2024-10-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "DENY",
+        "row_filters": [],
+        "http_status": 200,
+        "reason_prefix": "NO_GRANT"
+      },
+      "effective_role_ids": [],
+      "focus": "org_membership 失效 → role_assignment 级联失效（架构 §5.3）"
+    },
+    {
+      "case_id": "TS-AUTHZ-016",
+      "title": "虚拟身份不外溢：委员会角色不得访问实体域资源",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-004",
+        "membership_id": "M-004",
+        "roles": [
+          "R_COMMITTEE"
+        ]
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-1007",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": "2024-06-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "DENY",
+        "row_filters": [],
+        "http_status": 200,
+        "reason_prefix": "NO_GRANT"
+      },
+      "effective_role_ids": [],
+      "focus": "VIRTUAL_ORG 角色只覆盖 V_VIRTUAL 视图，不能溢出到 V_ADMIN；代码层面表现为该动作查不到授权行。"
+    },
+    {
+      "case_id": "TS-AUTHZ-017",
+      "title": "as_known_at 举证：6/1 生效的授权 6/15 才录入，6/10 的认知里不存在的权限 → DENY",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-005",
+        "assignment_id": "A-005",
+        "roles": [
+          "R_HR_LE_B"
+        ]
+      },
+      "action": "hr:read",
+      "resource": {
+        "type": "employee",
+        "id": "P-002",
+        "context_attributes": {
+          "org_id": "OU-BRANCH-B"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": "2024-06-10"
+      },
+      "expected": {
+        "decision": "DENY",
+        "row_filters": [],
+        "http_status": 200,
+        "reason_prefix": "NO_GRANT"
+      },
+      "effective_role_ids": [],
+      "focus": "审计举证：transaction_from <= as_known_at < transaction_to（冻结包 §8.1 审计举证谓词）"
+    },
+    {
+      "case_id": "TS-AUTHZ-018",
+      "title": "as_known_at 举证：同一授权在 6/20 的认知里已存在 → ALLOW",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-005",
+        "assignment_id": "A-005",
+        "roles": [
+          "R_HR_LE_B"
+        ]
+      },
+      "action": "hr:read",
+      "resource": {
+        "type": "employee",
+        "id": "P-002",
+        "context_attributes": {
+          "org_id": "OU-BRANCH-B"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": "2024-06-20"
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "row_filters": [
+          {
+            "field": "org_path",
+            "op": "UNDER",
+            "value": "OU-GROUP.OU-BRANCH-B"
+          }
+        ],
+        "http_status": 200,
+        "reason_prefix": "Role:"
+      },
+      "effective_role_ids": [
+        "R_HR_LE_B"
+      ],
+      "focus": "同一 as_of 下不同 as_known_at 必须给出不同结论——这是双时态与单时态的分水岭"
+    },
+    {
+      "case_id": "TS-AUTHZ-019",
+      "title": "ORG_TREE 并集：两个不相交子树的行过滤必须同时返回",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-005",
+        "assignment_id": "A-005",
+        "roles": [
+          "R_BRANCH_LEAD",
+          "R_WEST_LEAD"
+        ]
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-1008",
+        "context_attributes": {
+          "org_id": "OU-SALES-WEST"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "row_filters": [
+          {
+            "field": "org_path",
+            "op": "UNDER",
+            "value": "OU-GROUP.OU-SALES.OU-SALES-WEST"
+          },
+          {
+            "field": "org_path",
+            "op": "UNDER",
+            "value": "OU-GROUP.OU-BRANCH-B"
+          }
+        ],
+        "http_status": 200,
+        "reason_prefix": "Role:"
+      },
+      "effective_role_ids": [
+        "R_BRANCH_LEAD",
+        "R_WEST_LEAD"
+      ],
+      "focus": "两条过滤由 LinkedHashMap 按 mapper 返回顺序写入，代码没有 ORDER BY/排序；契约要求的 policy_id 升序尚未实现，测试只按集合断言。"
+    },
+    {
+      "case_id": "TS-AUTHZ-020",
+      "title": "多视图并集：V_ADMIN(销售子树) + V_MATRIX(风险委员会) 同时命中",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-006",
+        "assignment_id": "A-006",
+        "membership_id": "M-006",
+        "roles": [
+          "R_SALES_DOC",
+          "R_RISK_DOC"
+        ]
+      },
+      "action": "doc:read",
+      "resource": {
+        "type": "document",
+        "id": "DOC-6001",
+        "context_attributes": {
+          "org_id": "OU-COM-RISK"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "row_filters": [
+          {
+            "field": "org_path",
+            "op": "UNDER",
+            "value": "OU-GROUP.OU-SALES"
+          },
+          {
+            "field": "org_path",
+            "op": "UNDER",
+            "value": "OU-COM-RISK"
+          }
+        ],
+        "http_status": 200,
+        "reason_prefix": "Role:"
+      },
+      "effective_role_ids": [
+        "R_SALES_DOC",
+        "R_RISK_DOC"
+      ],
+      "focus": "跨视图并集是 Phase 3 的核心：行政视图 + 矩阵视图各自的子树都进 row_filters"
+    },
+    {
+      "case_id": "TS-AUTHZ-021",
+      "title": "并集返回全量授权范围，不按 resource.org_id 裁剪",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-006",
+        "assignment_id": "A-006",
+        "membership_id": "M-006",
+        "roles": [
+          "R_SALES_DOC",
+          "R_RISK_DOC"
+        ]
+      },
+      "action": "doc:read",
+      "resource": {
+        "type": "document",
+        "id": "DOC-6002",
+        "context_attributes": {
+          "org_id": "OU-SALES-WEST"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "row_filters": [
+          {
+            "field": "org_path",
+            "op": "UNDER",
+            "value": "OU-GROUP.OU-SALES"
+          },
+          {
+            "field": "org_path",
+            "op": "UNDER",
+            "value": "OU-COM-RISK"
+          }
+        ],
+        "http_status": 200,
+        "reason_prefix": "Role:"
+      },
+      "effective_role_ids": [
+        "R_SALES_DOC",
+        "R_RISK_DOC"
+      ],
+      "focus": "/check 返回的是\"该角色集合可见范围的全集\"，资源是否落在范围内由调用方应用 row_filters 时判定；代码不按 resource.org_id 裁剪响应。"
+    },
+    {
+      "case_id": "TS-AUTHZ-023",
+      "title": "as_known_at > now()：抛 BizException TS-AUTHZ-1004（HTTP 400），不返回 decision",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-001",
+        "assignment_id": "A-001",
+        "roles": [
+          "R_MANAGER"
+        ]
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-1009",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": "2030-01-01"
+      },
+      "expected": {
+        "decision": "ERROR",
+        "row_filters": [],
+        "http_status": 400,
+        "error_code": "TS-AUTHZ-1004"
+      },
+      "effective_role_ids": [],
+      "focus": "validateTemporal() 抛 BizException（TS-AUTHZ-1004 / 400）；异常不是 Response，黄金用例用 error_code 断言，decision 字段仅作语义标注。"
+    },
+    {
+      "case_id": "TS-AUTHZ-025",
+      "title": "ORG_TREE 根节点自身是否命中（UNDER 的闭/开语义）",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-001",
+        "assignment_id": "A-001",
+        "roles": [
+          "R_MANAGER"
+        ]
+      },
+      "action": "order:read",
+      "resource": {
+        "type": "order",
+        "id": "ORD-1010",
+        "context_attributes": {
+          "org_id": "OU-GROUP"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "ALLOW",
+        "row_filters": [
+          {
+            "field": "org_path",
+            "op": "UNDER",
+            "value": "OU-GROUP"
+          }
+        ],
+        "http_status": 200,
+        "reason_prefix": "Role:"
+      },
+      "effective_role_ids": [
+        "R_MANAGER"
+      ],
+      "focus": "Q5 裁决：UNDER 含根节点自身（本部门及下属）；严格子集使用保留操作符 UNDER_STRICT"
+    },
+    {
+      "case_id": "TS-AUTHZ-026",
+      "title": "SELF 缺 owner_party_id → Fail-closed，禁止降级成 ALL",
+      "tenant_id": "T001",
+      "principal": {
+        "party_id": "P-002",
+        "assignment_id": "A-002",
+        "roles": [
+          "R_SELF"
+        ]
+      },
+      "action": "expense:submit",
+      "resource": {
+        "type": "expense",
+        "id": "E-2003",
+        "context_attributes": {
+          "org_id": "OU-SALES-EAST"
+        }
+      },
+      "context": {
+        "as_of": "2024-07-01",
+        "as_known_at": null
+      },
+      "expected": {
+        "decision": "DENY",
+        "row_filters": [],
+        "http_status": 200,
+        "reason_prefix": "SELF_ATTR_MISSING"
+      },
+      "effective_role_ids": [
+        "R_SELF"
+      ],
+      "focus": "Q6 裁决：SELF 缺 owner_party_id 必须 DENY 且 reason 前缀 SELF_ATTR_MISSING；绝不允许把 SELF 降级成 ALL（那是越权）"
+    }
+  ],
+  "alignment_notes": {
+    "deleted_cases": [
+      {
+        "case_id": "TS-AUTHZ-022",
+        "reason": "CheckDtos.Resource 没有 tenant 字段、doCheck 也没有 resource 租户校验分支；代码只校验 body.tenant_id 与 TenantContext 是否一致，原 TENANT_MISMATCH 期望无法被驱动。"
+      },
+      {
+        "case_id": "TS-AUTHZ-024",
+        "reason": "fixture 未定义 M-004 / RA-05 的 transaction_from，无法从夹具推出 as_known_at=2024-05-01 时是否可见；为避免猜测而删除。"
+      }
+    ],
+    "code_gaps_found": [
+      "SELF 只校验 owner_party_id 是否存在并输出 EQ，不与 principal.party_id 比对（潜在越权，需产品代码修复）。",
+      "CUSTOM_EXPRESSION/SpEL 未实现，统一 POLICY_UNSUPPORTED；translated_filter 字段目前无意义。",
+      "row_filters 未按 policy_id 排序（SQL 无 ORDER BY），与契约的 canonical order 不一致。",
+      "资源是否落在授权子树内不在 /check 内判定，由调用方应用 row_filters；因此 021 返回两条过滤。",
+      "跨租户资源访问在 /check 的 DTO 层无法表达，需在网关/接口层校验。"
+    ]
+  }
+}

@@ -1,0 +1,271 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  org_hierarchy 的时态 SQL。
+
+  ⚠ ADR-009：path 的 label 是 org_unit_id（纯数字），不是 org_code。
+    原因：ltree label 只允许 [A-Za-z0-9_]，而 org_code 含连字符，'OU-A.OU-B'::ltree 直接语法错误。
+    path 的读写都要显式 CAST：读时 ::text，写时 CAST(? AS ltree)。
+
+  三条铁律同 OrgUnitMapper：闭开区间 / 当前态锚定 transaction_to='infinity' / SELECT 必带 tenant_id。
+-->
+<mapper namespace="com.orgauth.org.infra.OrgHierarchyMapper">
+
+    <resultMap id="HierarchyResultMap" type="com.orgauth.org.domain.OrgHierarchy">
+        <id property="id" column="hierarchy_id"/>
+        <result property="tenantId" column="tenant_id"/>
+        <result property="versionNo" column="version_no"/>
+        <result property="viewId" column="view_id"/>
+        <result property="parentId" column="parent_id"/>
+        <result property="childId" column="child_id"/>
+        <result property="path" column="path"/>
+        <result property="depth" column="depth"/>
+        <result property="recordStatus" column="record_status"
+                javaType="com.orgauth.common.temporal.RecordStatus"/>
+        <result property="validFrom" column="valid_from"/>
+        <result property="validTo" column="valid_to"/>
+        <result property="transactionFrom" column="transaction_from"/>
+        <result property="transactionTo" column="transaction_to"/>
+        <result property="createdBy" column="created_by"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedBy" column="updated_by"/>
+        <result property="updatedAt" column="updated_at"/>
+    </resultMap>
+
+    <sql id="HierarchyColumns">
+        hierarchy_id, tenant_id, version_no, view_id, parent_id, child_id,
+        path::text AS path, depth, record_status,
+        valid_from, valid_to, transaction_from, transaction_to,
+        created_by, created_at, updated_by, updated_at
+    </sql>
+
+    <select id="selectOne" resultMap="HierarchyResultMap">
+        SELECT <include refid="HierarchyColumns"/>
+        FROM orgauth_org.org_hierarchy
+        WHERE tenant_id = #{tenantId}
+          AND hierarchy_id = #{hierarchyId}
+        <choose>
+            <when test="query.asKnownAt != null">
+                AND valid_from &lt;= #{query.asOf}
+                AND valid_to &gt; #{query.asOf}
+                AND transaction_from &lt;= #{query.asKnownAt}
+                AND transaction_to &gt; #{query.asKnownAt}
+            </when>
+            <when test="query.asOf != null">
+                AND valid_from &lt;= #{query.asOf}
+                AND valid_to &gt; #{query.asOf}
+                AND transaction_to = 'infinity'
+            </when>
+            <otherwise>
+                AND valid_from &lt;= #{query.now}
+                AND valid_to &gt; #{query.now}
+                AND transaction_to = 'infinity'
+            </otherwise>
+        </choose>
+        ORDER BY version_no DESC
+        LIMIT 1
+    </select>
+
+    <!-- 某节点在当前视图的层级行：uk_org_hierarchy_current 保证最多一条 -->
+    <select id="selectCurrentByChild" resultMap="HierarchyResultMap">
+        SELECT <include refid="HierarchyColumns"/>
+        FROM orgauth_org.org_hierarchy
+        WHERE tenant_id = #{tenantId}
+          AND view_id = #{viewId}
+          AND child_id = #{childId}
+          AND valid_to &gt; now()
+          AND transaction_to = 'infinity'
+        ORDER BY version_no DESC
+        LIMIT 1
+    </select>
+
+    <select id="selectViewIdByCode" resultType="string">
+        SELECT view_id
+        FROM orgauth_org.org_view_definition
+        WHERE tenant_id = #{tenantId}
+          AND view_code = #{viewCode}
+          AND is_active = TRUE
+        LIMIT 1
+    </select>
+
+    <select id="selectCurrentByChildAllViews" resultMap="HierarchyResultMap">
+        SELECT <include refid="HierarchyColumns"/>
+        FROM orgauth_org.org_hierarchy
+        WHERE tenant_id = #{tenantId}
+          AND child_id = #{childId}
+          AND valid_from &lt;= now()
+          AND valid_to &gt; now()
+          AND transaction_to = 'infinity'::timestamptz
+        ORDER BY view_id
+    </select>
+
+    <select id="selectCurrentSubtree" resultMap="HierarchyResultMap">
+        SELECT <include refid="HierarchyColumns"/>
+        FROM orgauth_org.org_hierarchy
+        WHERE tenant_id = #{tenantId}
+          AND view_id = #{viewId}
+          AND path &lt;@ CAST(#{path} AS ltree)
+          AND valid_from &lt;= now()
+          AND valid_to &gt; now()
+          AND transaction_to = 'infinity'::timestamptz
+        ORDER BY depth, path
+    </select>
+
+    <select id="selectVersionsByChild" resultMap="HierarchyResultMap">
+        SELECT <include refid="HierarchyColumns"/>
+        FROM orgauth_org.org_hierarchy
+        WHERE tenant_id = #{tenantId}
+          AND view_id = #{viewId}
+          AND child_id = #{childId}
+        ORDER BY version_no DESC
+    </select>
+
+    <select id="selectSnapshotPage" resultMap="HierarchyResultMap">
+        SELECT <include refid="HierarchyColumns"/>
+        FROM orgauth_org.org_hierarchy
+        WHERE tenant_id = #{tenantId}
+        ORDER BY hierarchy_id, version_no
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countAll" resultType="long">
+        SELECT count(*) FROM orgauth_org.org_hierarchy WHERE tenant_id = #{tenantId}
+    </select>
+
+    <select id="selectViewSnapshot" resultType="map">
+        SELECT view_id   AS "viewId",
+               view_code AS "viewCode",
+               view_name AS "viewName",
+               is_active AS "isActive"
+        FROM orgauth_org.org_view_definition
+        WHERE tenant_id = #{tenantId}
+        ORDER BY view_id
+    </select>
+
+    <insert id="insertVersion" parameterType="com.orgauth.org.domain.OrgHierarchy">
+        INSERT INTO orgauth_org.org_hierarchy (
+            hierarchy_id, tenant_id, version_no, view_id, parent_id, child_id,
+            path, depth, record_status,
+            valid_from, valid_to, transaction_from, transaction_to,
+            created_by, created_at, updated_by, updated_at
+        ) VALUES (
+            #{id}, #{tenantId}, #{versionNo}, #{viewId}, #{parentId}, #{childId},
+            CAST(#{path} AS ltree), #{depth}, #{recordStatus},
+            #{validFrom}, #{validTo}, #{transactionFrom}, #{transactionTo},
+            #{createdBy}, #{createdAt}, #{updatedBy}, #{updatedAt}
+        )
+    </insert>
+
+    <update id="casCloseCurrent">
+        UPDATE orgauth_org.org_hierarchy
+        SET valid_to       = #{closingValidTo},
+            transaction_to = #{transactionNow},
+            record_status  = 'SUPERSEDED',
+            updated_by     = #{actorId},
+            updated_at     = #{transactionNow}
+        WHERE tenant_id = #{tenantId}
+          AND hierarchy_id = #{hierarchyId}
+          AND version_no = #{expectedVersionNo}
+          AND transaction_to = 'infinity'
+    </update>
+
+    <!--
+      组织树：层级关系与节点摘要联表。
+      两边都必须是"当前认知 + 当前 valid 窗口"，否则会出现
+      "父节点已撤销、子节点还挂在下面"这种幽灵树。
+    -->
+    <select id="selectTree" resultType="com.orgauth.org.infra.OrgTreeNodeRow">
+        SELECT h.child_id           AS childId,
+               h.parent_id          AS parentId,
+               h.path::text         AS path,
+               h.depth              AS depth,
+               u.org_code           AS orgCode,
+               u.org_name           AS orgName,
+               u.org_nature         AS orgNature,
+               u.lifecycle_status   AS lifecycleStatus,
+               EXISTS (
+                   SELECT 1
+                   FROM orgauth_org.org_hierarchy c
+                   WHERE c.tenant_id = h.tenant_id
+                     AND c.view_id = h.view_id
+                     AND c.parent_id = h.child_id
+                     AND c.transaction_to = 'infinity'
+                     AND c.valid_from &lt;= #{query.now}
+                     AND c.valid_to &gt; #{query.now}
+               ) AS hasChildren
+        FROM orgauth_org.org_hierarchy h
+        JOIN orgauth_org.org_unit u
+          ON u.org_unit_id = h.child_id
+         AND u.tenant_id = h.tenant_id
+        WHERE h.tenant_id = #{tenantId}
+          AND h.view_id = #{viewId}
+          <!--
+            2026-11-06 修复（两处，都是"时光机拖了但数据没变"的根因）：
+            1) 原来这里写死 #{query.now}，as_of 参数根本没被使用；
+               改为 resolvedAsOf()：不传 as_of 时等于 now，传了就用业务时点。
+            2) 原来强制 transaction_to='infinity'，导致"已闭合的行在任何历史时点都查不到"
+               ——撤销一个部门后，它在撤销前那些天的样子就永远消失了。
+               现在只要求 transaction_from <= now（都是"当前已知"），
+               业务时点由 valid 窗口判断，历史才查得回来。
+          -->
+          AND h.valid_from &lt;= #{query.resolvedAsOf}
+          AND h.valid_to &gt; #{query.resolvedAsOf}
+          AND h.transaction_from &lt;= #{query.now}
+          <if test="query.hasAsKnownAt()">
+              AND h.transaction_to &gt; #{query.asKnownAt}
+          </if>
+          AND u.valid_from &lt;= #{query.resolvedAsOf}
+          AND u.valid_to &gt; #{query.resolvedAsOf}
+          AND u.transaction_from &lt;= #{query.now}
+          <!-- 已撤销（DISSOLVED）的部门不再出现在树里；它仍然存在于数据中，
+               供历史时点与审计举证查询（这就是"撤销"与"删除"的区别） -->
+          AND u.lifecycle_status &lt;&gt; 'DISSOLVED'
+          <if test="query.hasAsKnownAt()">
+              AND u.transaction_to &gt; #{query.asKnownAt}
+          </if>
+        <if test="parentId != null">
+            AND h.parent_id = #{parentId}
+        </if>
+        <!--
+          关键字筛选：返回“命中节点 + 完整祖先链”。
+          祖先判断用 ltree：mh.path <@ h.path 表示 mh 是 h 的后代（含自身，故排除自身）。
+          这样前端只拿到两条路径（各含父级），不会为了搜索把万级树整棵拉回浏览器。
+          时间谓词与主查询完全一致，避免历史时点/当前认知下“祖先已撤销、子孙仍显示”。
+        -->
+        <if test="keyword != null and keyword != ''">
+            AND (
+                u.org_name ILIKE CONCAT('%', #{keyword}, '%')
+                OR u.org_code ILIKE CONCAT('%', #{keyword}, '%')
+                OR EXISTS (
+                    SELECT 1
+                    FROM orgauth_org.org_hierarchy mh
+                    JOIN orgauth_org.org_unit mu
+                      ON mu.org_unit_id = mh.child_id
+                     AND mu.tenant_id = mh.tenant_id
+                    WHERE mh.tenant_id = h.tenant_id
+                      AND mh.view_id = h.view_id
+                      AND mh.path &lt;@ h.path
+                      AND mh.child_id &lt;&gt; h.child_id
+                      AND mh.valid_from &lt;= #{query.resolvedAsOf}
+                      AND mh.valid_to &gt; #{query.resolvedAsOf}
+                      AND mh.transaction_from &lt;= #{query.now}
+                      <if test="query.hasAsKnownAt()">
+                          AND mh.transaction_to &gt; #{query.asKnownAt}
+                      </if>
+                      AND mu.valid_from &lt;= #{query.resolvedAsOf}
+                      AND mu.valid_to &gt; #{query.resolvedAsOf}
+                      AND mu.transaction_from &lt;= #{query.now}
+                      AND mu.lifecycle_status &lt;&gt; 'DISSOLVED'
+                      <if test="query.hasAsKnownAt()">
+                          AND mu.transaction_to &gt; #{query.asKnownAt}
+                      </if>
+                      AND (mu.org_name ILIKE CONCAT('%', #{keyword}, '%')
+                           OR mu.org_code ILIKE CONCAT('%', #{keyword}, '%'))
+                )
+            )
+        </if>
+        ORDER BY h.path
+    </select>
+
+</mapper>

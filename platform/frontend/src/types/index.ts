@@ -1,0 +1,20 @@
+/**
+ * 类型出口。业务代码统一从 '@/types' 引入。
+ */
+export * from './common'
+export * from './check'
+export * from './org'
+export * from './change'
+export * from './role'
+export * from './auth'
+export * from './person'
+export * from './position'
+export * from './import'
+export * from './identityLink'
+export * from './insights'
+export * from './denyRule'
+export * from './resource'
+export * from './collection'
+export * from './branding'
+export * from './uiConfig'
+export * from './authConfig'
